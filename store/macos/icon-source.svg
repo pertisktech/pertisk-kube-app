@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="128" y1="96" x2="896" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2e1065"/>
+      <stop offset="0.5" stop-color="#4c1d95"/>
+      <stop offset="1" stop-color="#6d28d9"/>
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed square. App Store Connect applies the macOS mask; do not pre-round or add transparency. -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- Kubernetes helm, scaled from frontend/public/favicon.svg (64 → 1024). -->
+  <circle cx="512" cy="512" r="320" stroke="#ffffff" stroke-width="72" fill="none"/>
+  <circle cx="512" cy="512" r="88" fill="#ffffff"/>
+  <g fill="#ffffff">
+    <rect x="492" y="248" width="40" height="176" transform="rotate(0 512 512)"/>
+    <rect x="492" y="248" width="40" height="176" transform="rotate(51.43 512 512)"/>
+    <rect x="492" y="248" width="40" height="176" transform="rotate(102.86 512 512)"/>
+    <rect x="492" y="248" width="40" height="176" transform="rotate(154.29 512 512)"/>
+    <rect x="492" y="248" width="40" height="176" transform="rotate(205.71 512 512)"/>
+    <rect x="492" y="248" width="40" height="176" transform="rotate(257.14 512 512)"/>
+    <rect x="492" y="248" width="40" height="176" transform="rotate(308.57 512 512)"/>
+  </g>
+</svg>
