@@ -30,6 +30,8 @@ desktop-sidecar.json
 id_rsa
 id_ed25519
 *.crt
+*.p8
+AuthKey_*.p8
 
 # --- Rust ---
 target/
@@ -70,3 +72,4 @@ out/
 .venv/
 venv/
 docs/screenshots/
+store/credentials/

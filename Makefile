@@ -10,7 +10,7 @@ VERSION ?= $(shell V=$$(git describe --tags --always --abbrev=7 2>/dev/null || e
 APP_PORT ?= 15222
 GRPC_PORT ?= 50051
 
-.PHONY: dev dev-backend dev-frontend frontend-install frontend-build frontend-build-watch tools fmt build-backend run run-desktop run-desktop-dev build-desktop build-macos-dmg run-monolith run-ingress-k8s
+.PHONY: dev dev-backend dev-frontend frontend-install frontend-build frontend-build-watch tools fmt build-backend run run-desktop run-desktop-dev build-desktop build-macos-dmg publish-macos-appstore run-monolith run-ingress-k8s
 .PHONY: version
 
 KUBE_ENV = $(if $(strip $(K8S_KUBECONFIG)),KUBECONFIG="$(K8S_KUBECONFIG)",)
@@ -140,6 +140,11 @@ build-macos-dmg: frontend-install
 	@echo "DMG output:"
 	@ls -lh frontend/src-tauri/target/release/bundle/dmg/*.dmg 2>/dev/null || echo "  (no .dmg found — check build output above)"
 	@echo "Installed app tip: allow Local Network for Pertisk Kube in System Settings → Privacy & Security → Local Network"
+
+# Mac App Store package: version 1.0.0, build 1.
+# Requires MAS_PROVISIONING_PROFILE. See store/macos/publish-app-store.sh.
+publish-macos-appstore:
+	store/macos/publish-app-store.sh
 
 run-desktop: frontend-install build-backend
 	@pkill -f "PertiskKube" 2>/dev/null || true

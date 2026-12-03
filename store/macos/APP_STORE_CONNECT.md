@@ -140,11 +140,24 @@ Upload `AppIcon-1024.png` in this folder.
 
 Leave the in-app Tauri icons in `frontend/src-tauri/icons/` as they are. Those files are pre-rounded for the DMG build. The App Store file is a separate full-bleed asset.
 
-## Before you submit the binary
+## Build and upload
 
-The listing above is ready to paste. The current Tauri Mac build is still a Developer-ID / ad-hoc DMG (`signingIdentity: "-"`, hardened runtime off). Mac App Store review also requires:
+Version **1.0.0**, build **1**. This repo is a Tauri app, so Xcode is not used to compile it. `store/macos/publish-app-store.sh` produces the signed Mac App Store package. Upload that package with the Transporter app, or with `UPLOAD=1`.
 
-- An Apple Distribution certificate and a Mac App Store provisioning profile for `com.pertisk.ptkublet`
-- App Sandbox and Hardened Runtime turned on
-- The bundled `pertisk-kube-backend` sidecar signed with the same distribution identity and allowed by the sandbox
-- A privacy manifest if a future build adds required-reason APIs
+Create the App Store Connect record and version 1.0.0 first. Then:
+
+```bash
+export MAS_PROVISIONING_PROFILE="$HOME/Downloads/Pertisk_Kube.provisionprofile"
+store/macos/publish-app-store.sh check
+store/macos/publish-app-store.sh
+```
+
+The package is written to `store/macos/dist/Pertisk-Kube-1.0.0-1.pkg`. In Transporter, add that pkg. To upload from the terminal, put the API key at `~/.private_keys/AuthKey_<KEY_ID>.p8` and run:
+
+```bash
+export APP_STORE_CONNECT_API_KEY_ID=XXXXXXXXXX
+export APP_STORE_CONNECT_API_ISSUER_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+UPLOAD=1 store/macos/publish-app-store.sh
+```
+
+You need an Apple Distribution (or 3rd Party Mac Developer Application) certificate and a 3rd Party Mac Developer Installer certificate. The script turns on the App Sandbox and Hardened Runtime, and signs the bundled backend.
