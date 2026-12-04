@@ -428,7 +428,6 @@ fn configure_sidecar_environment(command: &mut Command) {
     }
 
     for key in [
-        "HOME",
         "USER",
         "LOGNAME",
         "SHELL",
@@ -448,6 +447,25 @@ fn configure_sidecar_environment(command: &mut Command) {
         "AWS_EC2_METADATA_DISABLED",
     ] {
         forward_env_if_present(command, key);
+    }
+
+    // TestFlight rewrites a login shell's HOME to the app container. Give the
+    // sidecar the real home so it can read ~/.kube, and keep port-forward
+    // state inside the container, which is the only home path it can write.
+    match env_value("HOME").map(PathBuf::from) {
+        Some(reported) if is_sandbox_container_home(&reported) => {
+            if let Some(real_home) = resolve_home_dir() {
+                command.env("HOME", &real_home);
+            }
+            command.env(
+                "PORT_FORWARD_STORAGE_PATH",
+                reported.join(".pertisk/port-forwards.json"),
+            );
+        }
+        Some(reported) => {
+            command.env("HOME", reported);
+        }
+        None => {}
     }
 
     // Azure / kubelogin – needed for service-principal and workload-identity auth modes.
@@ -2339,14 +2357,89 @@ fn find_omni_context(omni_url: &str) -> Option<(PathBuf, String)> {
     None
 }
 
+fn is_sandbox_container_home(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    let trimmed = text.trim_end_matches('/');
+    trimmed.contains("/Library/Containers/") && trimmed.ends_with("/Data")
+}
+
+#[cfg(target_os = "macos")]
+fn passwd_home_dir() -> Option<PathBuf> {
+    #[repr(C)]
+    struct Passwd {
+        pw_name: *mut i8,
+        pw_passwd: *mut i8,
+        pw_uid: u32,
+        pw_gid: u32,
+        pw_change: i64,
+        pw_class: *mut i8,
+        pw_gecos: *mut i8,
+        pw_dir: *mut i8,
+        pw_shell: *mut i8,
+        pw_expire: i64,
+        pw_fields: i32,
+    }
+
+    extern "C" {
+        fn getuid() -> u32;
+        fn getpwuid(uid: u32) -> *mut Passwd;
+    }
+
+    unsafe {
+        let pwd = getpwuid(getuid());
+        if pwd.is_null() {
+            return None;
+        }
+        let dir = (*pwd).pw_dir;
+        if dir.is_null() {
+            return None;
+        }
+        let text = std::ffi::CStr::from_ptr(dir).to_str().ok()?;
+        if text.is_empty() {
+            return None;
+        }
+        let path = PathBuf::from(text);
+        if is_sandbox_container_home(&path) {
+            return None;
+        }
+        Some(path)
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn passwd_home_dir() -> Option<PathBuf> {
+    None
+}
+
 fn resolve_home_dir() -> Option<PathBuf> {
-    if let Some(home) = env_value("HOME") {
-        let p = PathBuf::from(home);
-        if !p.as_os_str().is_empty() {
-            return Some(p);
+    let from_login = env_value("HOME")
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty());
+    if let Some(path) = from_login.as_ref() {
+        if !is_sandbox_container_home(path) {
+            return Some(path.clone());
+        }
+        static LOGGED: OnceLock<()> = OnceLock::new();
+        LOGGED.get_or_init(|| {
+            app_log(format!(
+                "[kubeconfig] login shell HOME is the sandbox container ({}); using the real home",
+                path.display()
+            ));
+        });
+    }
+
+    // App Store and TestFlight keep the process HOME (or the passwd entry) on
+    // the real directory. A sandboxed login shell reports the container instead,
+    // which hides ~/.kube.
+    if let Some(path) = env::var_os("HOME").map(PathBuf::from) {
+        if !path.as_os_str().is_empty() && !is_sandbox_container_home(&path) {
+            return Some(path);
         }
     }
-    dirs::home_dir()
+
+    passwd_home_dir().or(from_login).or_else(|| {
+        dirs::home_dir().filter(|path| !is_sandbox_container_home(path))
+    })
 }
 
 fn resolve_siderov1_keys_dir() -> Option<PathBuf> {
