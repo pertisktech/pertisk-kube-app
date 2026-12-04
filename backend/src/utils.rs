@@ -4,6 +4,7 @@ use axum::{
     Json,
 };
 use futures_util::future::join_all;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::APIGroup;
 use kube::{
     config::{KubeConfigOptions, Kubeconfig},
     api::ListParams,
@@ -15,11 +16,13 @@ use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::time::{timeout, Duration};
 use tracing::warn;
 
 /// Unix timestamp (secs) until which metrics probes are skipped. 0 = allowed.
+static METRICS_API_VERSION: Mutex<Option<String>> = Mutex::new(None);
 static POD_METRICS_RETRY_AFTER: AtomicU64 = AtomicU64::new(0);
 static NODE_METRICS_RETRY_AFTER: AtomicU64 = AtomicU64::new(0);
 static NODE_DISK_METRICS_RETRY_AFTER: AtomicU64 = AtomicU64::new(0);
@@ -759,6 +762,76 @@ pub fn format_binary_bytes(bytes: f64) -> String {
     }
 }
 
+/// `metrics.k8s.io` version that last succeeded (`v1` preferred, `v1beta1` fallback).
+pub fn current_metrics_api_version() -> Option<String> {
+    METRICS_API_VERSION.lock().ok().and_then(|version| version.clone())
+}
+
+fn record_metrics_api_version(version: &str) {
+    if let Ok(mut guard) = METRICS_API_VERSION.lock() {
+        *guard = Some(version.to_string());
+    }
+}
+
+fn clear_metrics_api_version() {
+    if let Ok(mut guard) = METRICS_API_VERSION.lock() {
+        *guard = None;
+    }
+}
+
+static METRICS_DISCOVERY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Read the API group once and keep `v1` when the cluster serves it, otherwise `v1beta1`.
+/// Listing a missing version returns a plain-text 404, which kube-client logs on every call.
+async fn metrics_api_version(client: &Client) -> Result<String, kube::Error> {
+    if let Some(version) = current_metrics_api_version() {
+        return Ok(version);
+    }
+
+    let _guard = METRICS_DISCOVERY.lock().await;
+    if let Some(version) = current_metrics_api_version() {
+        return Ok(version);
+    }
+
+    let request = http::Request::builder()
+        .method(http::Method::GET)
+        .uri("/apis/metrics.k8s.io")
+        .body(Vec::new())
+        .expect("metrics group request is valid");
+    let group: APIGroup = client.request(request).await?;
+    let version = ["v1", "v1beta1"]
+        .into_iter()
+        .find(|candidate| group.versions.iter().any(|item| item.version == *candidate))
+        .ok_or_else(|| {
+            kube::Error::Api(kube::error::ErrorResponse {
+                status: "Failure".to_string(),
+                message: "metrics.k8s.io does not serve v1 or v1beta1".to_string(),
+                reason: "NotFound".to_string(),
+                code: 404,
+            })
+        })?;
+    record_metrics_api_version(version);
+    Ok(version.to_string())
+}
+
+fn metrics_api(client: Client, kind: &str, version: &str) -> Api<DynamicObject> {
+    let resource = ApiResource::from_gvk(&GroupVersionKind::gvk("metrics.k8s.io", version, kind));
+    Api::all_with(client, &resource)
+}
+
+/// List PodMetrics or NodeMetrics on the metrics API version this cluster serves.
+pub async fn list_metric_objects(client: Client, kind: &str) -> Result<Vec<DynamicObject>, kube::Error> {
+    let version = metrics_api_version(&client).await?;
+    match metrics_api(client, kind, &version).list(&ListParams::default()).await {
+        Ok(list) => Ok(list.items),
+        Err(err) if is_metrics_api_unavailable(&err) => {
+            clear_metrics_api_version();
+            Err(err)
+        }
+        Err(err) => Err(err),
+    }
+}
+
 pub async fn fetch_pod_metrics(client: Client) -> HashMap<(String, String), (String, String)> {
     let mut metrics_map: HashMap<(String, String), (String, String)> = HashMap::new();
 
@@ -766,14 +839,10 @@ pub async fn fetch_pod_metrics(client: Client) -> HashMap<(String, String), (Str
         return metrics_map;
     }
 
-    let pod_metrics_resource =
-        ApiResource::from_gvk(&GroupVersionKind::gvk("metrics.k8s.io", "v1beta1", "PodMetrics"));
-    let metrics_api: Api<DynamicObject> = Api::all_with(client, &pod_metrics_resource);
-
-    let metrics_list = match metrics_api.list(&ListParams::default()).await {
-        Ok(list) => {
+    let metrics_items = match list_metric_objects(client, "PodMetrics").await {
+        Ok(items) => {
             clear_metrics_disable(&POD_METRICS_RETRY_AFTER);
-            list
+            items
         }
         Err(err) => {
             if is_metrics_api_unavailable(&err) {
@@ -783,7 +852,7 @@ pub async fn fetch_pod_metrics(client: Client) -> HashMap<(String, String), (Str
         }
     };
 
-    for metric in metrics_list.items {
+    for metric in metrics_items {
         let namespace = metric.metadata.namespace.clone().unwrap_or_default();
         let name = metric.metadata.name.clone().unwrap_or_default();
         if namespace.is_empty() || name.is_empty() {
@@ -852,14 +921,10 @@ pub async fn fetch_node_metrics(client: Client) -> HashMap<String, (String, Stri
         return metrics_map;
     }
 
-    let node_metrics_resource =
-        ApiResource::from_gvk(&GroupVersionKind::gvk("metrics.k8s.io", "v1beta1", "NodeMetrics"));
-    let metrics_api: Api<DynamicObject> = Api::all_with(client, &node_metrics_resource);
-
-    let metrics_list = match metrics_api.list(&ListParams::default()).await {
-        Ok(list) => {
+    let metrics_items = match list_metric_objects(client, "NodeMetrics").await {
+        Ok(items) => {
             clear_metrics_disable(&NODE_METRICS_RETRY_AFTER);
-            list
+            items
         }
         Err(err) => {
             if is_metrics_api_unavailable(&err) {
@@ -869,7 +934,7 @@ pub async fn fetch_node_metrics(client: Client) -> HashMap<String, (String, Stri
         }
     };
 
-    for metric in metrics_list.items {
+    for metric in metrics_items {
         let name = metric.metadata.name.clone().unwrap_or_default();
         if name.is_empty() {
             continue;

@@ -133,6 +133,9 @@ export interface Pod {
     source?: string;
     read_only?: boolean;
   }>;
+  selinux_change_policy?: string;
+  pod_certificates?: string[];
+  device_health?: string[];
   containers?: Array<{
     name: string;
     image?: string;
@@ -190,6 +193,8 @@ export interface StatefulSet {
   updated: number;
   age: string;
   images: string[];
+  update_strategy?: string;
+  max_unavailable?: string;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
 }
@@ -230,6 +235,7 @@ export interface Job {
   status?: string;
   completions: string;
   duration: string;
+  scheduling?: string;
   age: string;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
@@ -298,6 +304,8 @@ export interface K8sNode {
   memory_usage_percent?: number;
   ephemeral_storage_usage_percent?: number;
   unschedulable?: boolean;
+  declared_features?: string[];
+  lifecycle?: string[];
 }
 
 export interface DashboardSummary {
@@ -313,6 +321,7 @@ export interface DashboardSummary {
   cluster_name?: string;
   api_endpoint?: string;
   kube_version?: string;
+  metrics_api_version?: string;
 }
 
 export interface NodeGroup {
@@ -320,6 +329,16 @@ export interface NodeGroup {
   node_count: number;
   ready_count: number;
   roles: string[];
+}
+
+export interface K8s137Resource {
+  name: string;
+  namespace: string;
+  kind: string;
+  api_version: string;
+  status: string;
+  summary: string;
+  age: string;
 }
 
 export interface ApiResponse<T> {
@@ -432,6 +451,9 @@ export interface HPA {
   desired_replicas: number;
   min_replicas: number;
   max_replicas: number;
+  scaled_to_zero?: boolean;
+  scale_condition?: string;
+  metric_types?: string;
   age: string;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
@@ -573,6 +595,9 @@ export interface PersistentVolumeClaim {
   capacity: string;
   access_modes: string;
   storage_class: string;
+  unused?: boolean;
+  unused_since?: string;
+  unused_reason?: string;
   age: string;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;

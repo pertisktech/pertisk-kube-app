@@ -343,6 +343,21 @@ pub async fn list_hpa(State(state): State<AppState>) -> impl IntoResponse {
 
                     let current_replicas = status.and_then(|s| s.current_replicas).unwrap_or(0);
                     let desired_replicas = status.map(|s| s.desired_replicas).unwrap_or(0);
+                    let scaled_condition = status.and_then(|s| s.conditions.as_ref()).and_then(|conditions| {
+                        conditions.iter().find(|condition| condition.type_ == "ScaledToZero")
+                    });
+                    let scaled_to_zero = scaled_condition
+                        .map(|condition| condition.status == "True")
+                        .unwrap_or(false);
+                    let scale_condition = scaled_condition.and_then(|condition| condition.reason.clone());
+                    let metric_types = spec.and_then(|s| s.metrics.as_ref()).map(|metrics| {
+                        metrics
+                            .iter()
+                            .map(|metric| metric.type_.clone())
+                            .filter(|metric_type| !metric_type.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }).filter(|metric_types| !metric_types.is_empty());
                     let age = hpa
                         .metadata
                         .creation_timestamp
@@ -374,6 +389,9 @@ pub async fn list_hpa(State(state): State<AppState>) -> impl IntoResponse {
                         desired_replicas,
                         min_replicas,
                         max_replicas,
+                        scaled_to_zero,
+                        scale_condition,
+                        metric_types,
                         age,
                         labels,
                         annotations,

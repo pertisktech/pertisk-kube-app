@@ -364,6 +364,7 @@ export const ClusterPage = () => {
                 <span className="inline-flex items-center gap-1 mt-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-mono text-text-secondary">
                   <Layers size={10} className="text-primary" />
                   {dashboard?.kube_version || 'Unknown'}
+                  {dashboard?.metrics_api_version ? ` · ${dashboard.metrics_api_version}` : ''}
                 </span>
               </div>
             </div>

@@ -77,6 +77,8 @@ export const StatefulSetDetailPanel = ({ statefulSet, onClose, onOpenYamlEditor,
     <DrawerItem name="Ready">{statefulSet.ready ?? '-'}</DrawerItem>
     <DrawerItem name="Current">{statefulSet.current ?? 0}</DrawerItem>
     <DrawerItem name="Updated">{statefulSet.updated ?? 0}</DrawerItem>
+    <DrawerItem name="Update strategy">{statefulSet.update_strategy || 'RollingUpdate'}</DrawerItem>
+    <DrawerItem name="Max unavailable">{statefulSet.max_unavailable || '-'}</DrawerItem>
     <DrawerItem name="Age">{timeAgo(statefulSet.age)}</DrawerItem>
     {statefulSet.images?.length ? (
       <DrawerItem name="Images" labelsOnly>

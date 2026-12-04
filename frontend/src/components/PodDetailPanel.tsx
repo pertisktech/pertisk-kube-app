@@ -457,6 +457,19 @@ export const PodDetailPanel = ({ pod, onClose, onOpenYamlEditor, onOpenShell, on
             <p className="text-xs py-2" style={{ color: 'var(--color-muted)' }}>No container data available</p>
           )}
 
+          {(pod.selinux_change_policy || (pod.pod_certificates && pod.pod_certificates.length > 0) || (pod.device_health && pod.device_health.length > 0)) && (
+            <>
+              <DrawerTitle>Kubernetes 1.37</DrawerTitle>
+              {pod.selinux_change_policy && <DrawerItem name="SELinux change policy">{pod.selinux_change_policy}</DrawerItem>}
+              {pod.pod_certificates && pod.pod_certificates.length > 0 && (
+                <DrawerItem name="Certificates">{pod.pod_certificates.join(', ')}</DrawerItem>
+              )}
+              {pod.device_health && pod.device_health.length > 0 && (
+                <DrawerItem name="Device health">{pod.device_health.join('; ')}</DrawerItem>
+              )}
+            </>
+          )}
+
           <DrawerTitle>Volumes ({volumes.length})</DrawerTitle>
           {volumes.length > 0 ? (
             <div className="space-y-2">

@@ -6,6 +6,7 @@ import { NamespaceProvider } from './context/NamespaceContext';
 
 const Dashboard = lazy(() => import('./pages/Dashboard').then(m => ({ default: m.Dashboard })));
 const ClusterPage = lazy(() => import('./pages/ClusterPage').then(m => ({ default: m.ClusterPage })));
+const Kubernetes137Page = lazy(() => import('./pages/Kubernetes137Page').then(m => ({ default: m.Kubernetes137Page })));
 const NamespacesPage = lazy(() => import('./pages/NamespacesPage').then(m => ({ default: m.NamespacesPage })));
 const NodesPage = lazy(() => import('./pages/NodesPage').then(m => ({ default: m.NodesPage })));
 const PodsPage = lazy(() => import('./pages/PodsPage').then(m => ({ default: m.PodsPage })));
@@ -71,6 +72,13 @@ export const App = () => {
             <Route element={<Layout />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/cluster" element={<ClusterPage />} />
+          <Route path="/podgroups" element={<Kubernetes137Page kind="podgroups" />} />
+          <Route path="/scheduling-workloads" element={<Kubernetes137Page kind="schedulingworkloads" />} />
+          <Route path="/storage/resourceclaims" element={<Kubernetes137Page kind="resourceclaims" />} />
+          <Route path="/storage/resourceclaimtemplates" element={<Kubernetes137Page kind="resourceclaimtemplates" />} />
+          <Route path="/storage/deviceclasses" element={<Kubernetes137Page kind="deviceclasses" />} />
+          <Route path="/storage/devicetaints" element={<Kubernetes137Page kind="devicetaintrules" />} />
+          <Route path="/config/storage-migrations" element={<Kubernetes137Page kind="storageversionmigrations" />} />
           <Route path="/terminal" element={null} />
           <Route path="/workloads" element={<WorkloadsOverviewPage />} />
           <Route path="/namespaces" element={<NamespacesPage />} />

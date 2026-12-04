@@ -300,6 +300,11 @@ pub struct HPAItem {
     pub desired_replicas: i32,
     pub min_replicas: i32,
     pub max_replicas: i32,
+    pub scaled_to_zero: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale_condition: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metric_types: Option<String>,
     pub age: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<serde_json::Map<String, serde_json::Value>>,
@@ -478,6 +483,11 @@ pub struct PersistentVolumeClaimItem {
     pub capacity: String,
     pub access_modes: String,
     pub storage_class: String,
+    pub unused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unused_since: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unused_reason: Option<String>,
     pub age: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<serde_json::Map<String, serde_json::Value>>,
@@ -625,6 +635,8 @@ pub struct DashboardSummary {
     pub api_endpoint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kube_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metrics_api_version: Option<String>,
 }
 
 // ── Resource Map ──────────────────────────────────────────────────────────────

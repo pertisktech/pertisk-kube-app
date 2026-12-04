@@ -39,6 +39,8 @@ export const HPADetailPanel = ({ hpa, onClose, onOpenYamlEditor, onDelete }: HPA
     <DrawerItem name="Reference">{hpa.reference ?? '-'}</DrawerItem>
     <DrawerItem name="Replicas">{`Current: ${hpa.current_replicas} / Desired: ${hpa.desired_replicas}`}</DrawerItem>
     <DrawerItem name="Min/Max Replicas">{`${hpa.min_replicas} / ${hpa.max_replicas}`}</DrawerItem>
+    <DrawerItem name="Scale to zero">{hpa.scaled_to_zero ? `Yes${hpa.scale_condition ? ` (${hpa.scale_condition})` : ''}` : 'No'}</DrawerItem>
+    <DrawerItem name="Metric types">{hpa.metric_types || '-'}</DrawerItem>
     <DrawerItem name="Targets">{hpa.targets ?? '-'}</DrawerItem>
     {formatMetricPair(hpa.cpu_current, hpa.cpu_target) !== '-' && (
       <DrawerItem name="CPU Metric (Current / Target)">{formatMetricPair(hpa.cpu_current, hpa.cpu_target)}</DrawerItem>

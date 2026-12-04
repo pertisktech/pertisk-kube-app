@@ -60,6 +60,7 @@ export const PVCDetailPanel = ({ pvc, onClose, onOpenYamlEditor, onDelete }: PVC
       <DrawerItem name="Access Modes">{pvc.access_modes ?? '-'}</DrawerItem>
       <DrawerItem name="Pods">{podNames.length > 0 ? podNames.join(', ') : '-'}</DrawerItem>
       <DrawerItem name="Storage Class">{pvc.storage_class ?? '-'}</DrawerItem>
+      <DrawerItem name="Unused since">{pvc.unused && pvc.unused_since ? `${timeAgo(pvc.unused_since)}${pvc.unused_reason ? ` (${pvc.unused_reason})` : ''}` : 'In use'}</DrawerItem>
       <DrawerItem name="Age">{timeAgo(pvc.age)}</DrawerItem>
       <DrawerLabelsAnnotations labels={pvc.labels} annotations={pvc.annotations} />
     </ResourceDetailPanelLayout>

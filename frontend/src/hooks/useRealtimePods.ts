@@ -321,13 +321,35 @@ const transformPod = (rawPod: any): any => {
   const volumes = (spec.volumes || []).map((vol: any) => {
     const sourceType = Object.keys(vol || {}).find((k) => k !== 'name') || 'unknown';
     const source = vol?.[sourceType];
+    const projected = Array.isArray(source?.sources)
+      ? source.sources.map((entry: any) => entry?.clusterTrustBundle?.name || entry?.podCertificate?.signerName).filter(Boolean).join(', ')
+      : '';
     return {
       name: vol?.name || '-',
       type: sourceType,
-      source: source?.claimName || source?.secretName || source?.configMap?.name || source?.path || '-',
+      source: source?.signerName || source?.claimName || source?.secretName || source?.configMap?.name || projected || source?.path || '-',
       read_only: Boolean(source?.readOnly),
     };
   });
+  const podCertificates = volumes
+    .filter((volume: { type?: string }) => volume.type === 'podCertificate' || volume.type === 'projected')
+    .map((volume: { name?: string; source?: string; type?: string }) => `${volume.name}: ${volume.type} ${volume.source || ''}`.trim())
+    .filter((line: string) => !line.endsWith('projected -') && !line.endsWith('projected'));
+  const deviceHealth: string[] = [];
+  const pushHealth = (containerName: string, entry: any) => {
+    const resourceName = entry?.name || entry?.resourceID || entry?.resourceId;
+    const health = entry?.health || entry?.resources?.[0]?.health;
+    const resourceId = entry?.resources?.[0]?.resourceID || entry?.resourceID;
+    if (!resourceName && !health) return;
+    deviceHealth.push([containerName, resourceName, resourceId, health].filter(Boolean).join(' · '));
+  };
+  for (const containerStatus of containerStatuses) {
+    const allocated = containerStatus?.allocatedResourcesStatus || containerStatus?.resources?.allocatedResourcesStatus || [];
+    if (Array.isArray(allocated)) allocated.forEach((entry: any) => pushHealth(containerStatus?.name || 'container', entry));
+  }
+  for (const entry of status.resourceStatuses || status.resourceHealth || []) {
+    pushHealth('pod', entry);
+  }
 
   const containersDetailed = (spec.containers || []).map((container: any) => {
     const containerStatus = containerStatuses.find((s: any) => s.name === container.name);
@@ -431,6 +453,9 @@ const transformPod = (rawPod: any): any => {
     tolerations,
     pod_anti_affinities: antiAffinityRules,
     volumes,
+    selinux_change_policy: spec.securityContext?.seLinuxChangePolicy || spec.seLinuxChangePolicy || undefined,
+    pod_certificates: podCertificates.length ? podCertificates : undefined,
+    device_health: deviceHealth.length ? deviceHealth : undefined,
     containers: containersDetailed,
     events: [],
   };

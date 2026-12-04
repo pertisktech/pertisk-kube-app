@@ -201,6 +201,15 @@ export const NodeDetailPanel = ({ node, events = [], onClose, onOpenYamlEditor, 
               <p className={`font-medium ${currentNode.unschedulable ? 'text-[var(--color-icon-warning)]' : 'text-[var(--color-icon-success)]'}`}>
                 {currentNode.unschedulable ? 'Cordoned' : 'Schedulable'}
               </p>
+              {currentNode.lifecycle && currentNode.lifecycle.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {currentNode.lifecycle.map((state) => (
+                    <span key={state} className="inline-flex px-2 py-0.5 rounded text-[10px] font-medium bg-[var(--color-icon-warning)]/10 text-[var(--color-icon-warning)]">
+                      {state}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -232,6 +241,11 @@ export const NodeDetailPanel = ({ node, events = [], onClose, onOpenYamlEditor, 
           <DrawerItem name="Kernel version">{currentNode.kernel_version ?? '-'}</DrawerItem>
           <DrawerItem name="Container runtime">{currentNode.runtime ?? '-'}</DrawerItem>
           <DrawerItem name="Kubelet version">{currentNode.kubelet_version ?? '-'}</DrawerItem>
+          <DrawerItem name="Declared features">
+            {currentNode.declared_features && currentNode.declared_features.length > 0
+              ? currentNode.declared_features.join(', ')
+              : '-'}
+          </DrawerItem>
 
           {currentNode.conditions && currentNode.conditions.length > 0 && (
             <>

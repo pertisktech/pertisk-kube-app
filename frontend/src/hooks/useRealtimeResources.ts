@@ -45,6 +45,7 @@ import {
   CustomResource,
   Crd,
   HelmRelease,
+  K8s137Resource,
 } from '../types';
 
 interface WebSocketMessage {
@@ -498,9 +499,24 @@ function transformStatefulSet(raw: any): StatefulSet {
     updated,
     images,
     age: metadata.creationTimestamp || '',
+    update_strategy: spec.updateStrategy?.type || 'RollingUpdate',
+    max_unavailable: quantityText(spec.updateStrategy?.rollingUpdate?.maxUnavailable),
     labels: (metadata.labels as Record<string, string> | undefined) ?? undefined,
     annotations: (metadata.annotations as Record<string, string> | undefined) ?? undefined,
   };
+}
+
+function quantityText(value: unknown): string | undefined {
+  if (value == null || value === '') return undefined;
+  if (typeof value === 'string' || typeof value === 'number') return String(value);
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const numeric = record.int ?? record.Int;
+    const text = record.str ?? record.String ?? record.string;
+    if (numeric != null) return String(numeric);
+    if (text != null) return String(text);
+  }
+  return undefined;
 }
 
 function transformDaemonSet(raw: any): DaemonSet {
@@ -620,10 +636,25 @@ function transformJob(raw: any): Job {
     status: statusText,
     completions: `${succeeded}/${completions}`,
     duration,
+    scheduling: summarizeJobScheduling(spec.scheduling),
     age: metadata.creationTimestamp || '',
     labels: (metadata.labels as Record<string, string> | undefined) ?? undefined,
     annotations: (metadata.annotations as Record<string, string> | undefined) ?? undefined,
   };
+}
+
+function summarizeJobScheduling(scheduling: any): string | undefined {
+  if (!scheduling || typeof scheduling !== 'object') return undefined;
+  const parts: string[] = [];
+  const mode = scheduling.mode || scheduling.type || scheduling.policy;
+  const minCount = scheduling.minCount ?? scheduling.minMember;
+  if (mode) parts.push(String(mode));
+  if (minCount != null) parts.push(`min ${minCount}`);
+  if (scheduling.topology || scheduling.topologyPolicy) parts.push('topology');
+  if (scheduling.disruption || scheduling.disruptionPolicy) parts.push('disruption');
+  if (scheduling.resourceClaims || scheduling.resourceClaimTemplates) parts.push('claims');
+  if (parts.length === 0) parts.push('configured');
+  return parts.join(' · ');
 }
 
 function transformCronJob(raw: any): CronJob {
@@ -784,6 +815,15 @@ function transformNode(raw: any): K8sNode {
     memory: memory || undefined,
     ephemeral_storage: ephemeral_storage || undefined,
     pods: pods || undefined,
+    declared_features: Array.isArray(status.declaredFeatures)
+      ? status.declaredFeatures.map((feature: unknown) => String(feature)).filter(Boolean)
+      : undefined,
+    lifecycle: normalizedConditions
+      .filter((condition: { type: string; status: string }) => (
+        ['DrainInProgress', 'Drained', 'MaintenancePlanned', 'MaintenanceInProgress', 'GracefulNodeShutdownInProgress'].includes(condition.type)
+        && condition.status === 'True'
+      ))
+      .map((condition: { type: string }) => condition.type),
   };
 }
 
@@ -918,8 +958,11 @@ function transformHPA(raw: any): HPA {
     memory_current: formatMetricCurrent(memoryCurrentMetric?.resource),
     current_replicas: status.currentReplicas ?? 0,
     desired_replicas: status.desiredReplicas ?? spec.minReplicas ?? 0,
-    min_replicas: spec.minReplicas ?? 0,
+    min_replicas: spec.minReplicas ?? 1,
     max_replicas: spec.maxReplicas ?? 0,
+    scaled_to_zero: (status.conditions || []).some((condition: any) => condition?.type === 'ScaledToZero' && condition?.status === 'True'),
+    scale_condition: (status.conditions || []).find((condition: any) => condition?.type === 'ScaledToZero')?.reason,
+    metric_types: specMetrics.map((metric: any) => metric?.type).filter(Boolean).join(', ') || undefined,
     age: metadata.creationTimestamp ? new Date(metadata.creationTimestamp).toISOString() : '',
     labels: metadata.labels as Record<string, string> | undefined,
     annotations: metadata.annotations as Record<string, string> | undefined,
@@ -1064,6 +1107,7 @@ function transformPersistentVolumeClaim(raw: any): PersistentVolumeClaim {
   const capacity = status.capacity?.storage ?? '-';
   const accessModes = (spec.accessModes || []).join(', ') || '-';
   const storageClass = spec.storageClassName || '-';
+  const unusedCondition = (status.conditions || []).find((condition: any) => condition?.type === 'Unused' && condition?.status === 'True');
   return {
     name: metadata.name || '',
     namespace: metadata.namespace || 'default',
@@ -1072,6 +1116,9 @@ function transformPersistentVolumeClaim(raw: any): PersistentVolumeClaim {
     capacity,
     access_modes: accessModes,
     storage_class: storageClass,
+    unused: Boolean(unusedCondition),
+    unused_since: unusedCondition?.lastTransitionTime,
+    unused_reason: unusedCondition?.reason,
     age: metadata.creationTimestamp ? new Date(metadata.creationTimestamp).toISOString() : '',
     labels: metadata.labels as Record<string, string> | undefined,
     annotations: metadata.annotations as Record<string, string> | undefined,
@@ -1759,6 +1806,84 @@ export const useRealtimePersistentVolumes = createRealtimeHook<PersistentVolume>
   transformPersistentVolume,
   (item) => item.name
 );
+function transformK8s137(raw: any): K8s137Resource {
+  const metadata = raw.metadata || {};
+  const spec = raw.spec || {};
+  const status = raw.status || {};
+  const conditions = Array.isArray(status.conditions) ? status.conditions : [];
+  const conditionText = conditions
+    .slice(0, 3)
+    .map((condition: any) => `${condition?.type || 'Condition'}=${condition?.status || '-'}`)
+    .join(', ');
+  const kind = String(raw.kind || '');
+  let summary = conditionText;
+  if (kind === 'ResourceClaim') {
+    const devices = status.allocation?.devices || status.devices;
+    if (Array.isArray(devices)) summary = `${devices.length} device${devices.length === 1 ? '' : 's'}`;
+  } else if (kind === 'PodGroup' || kind === 'Workload') {
+    summary = status.phase || (spec.minCount != null ? `min ${spec.minCount}` : conditionText);
+  } else if (kind === 'StorageVersionMigration') {
+    summary = spec.resource?.resource || spec.resource?.group || conditionText;
+  } else if (kind === 'DeviceClass' && Array.isArray(spec.selectors)) {
+    summary = `${spec.selectors.length} selector${spec.selectors.length === 1 ? '' : 's'}`;
+  } else if (kind === 'DeviceTaintRule') {
+    summary = spec.taint?.key || conditionText;
+  }
+  const phase = status.phase || (conditions[0] ? `${conditions[0].type}: ${conditions[0].status}` : '-');
+  return {
+    name: metadata.name || '',
+    namespace: metadata.namespace || '-',
+    kind,
+    api_version: raw.apiVersion || '',
+    status: String(phase || '-'),
+    summary: summary || '-',
+    age: metadata.creationTimestamp ? new Date(metadata.creationTimestamp).toISOString() : '',
+  };
+}
+
+export const useRealtimeResourceClaims = createRealtimeHook<K8s137Resource>(
+  'resourceclaims',
+  'ResourceClaims',
+  transformK8s137,
+  (item) => `${item.namespace}/${item.name}`
+);
+export const useRealtimeResourceClaimTemplates = createRealtimeHook<K8s137Resource>(
+  'resourceclaimtemplates',
+  'ResourceClaimTemplates',
+  transformK8s137,
+  (item) => `${item.namespace}/${item.name}`
+);
+export const useRealtimeDeviceClasses = createRealtimeHook<K8s137Resource>(
+  'deviceclasses',
+  'DeviceClasses',
+  transformK8s137,
+  (item) => item.name
+);
+export const useRealtimeDeviceTaintRules = createRealtimeHook<K8s137Resource>(
+  'devicetaintrules',
+  'DeviceTaintRules',
+  transformK8s137,
+  (item) => item.name
+);
+export const useRealtimePodGroups = createRealtimeHook<K8s137Resource>(
+  'podgroups',
+  'PodGroups',
+  transformK8s137,
+  (item) => `${item.namespace}/${item.name}`
+);
+export const useRealtimeSchedulingWorkloads = createRealtimeHook<K8s137Resource>(
+  'schedulingworkloads',
+  'SchedulingWorkloads',
+  transformK8s137,
+  (item) => `${item.namespace}/${item.name}`
+);
+export const useRealtimeStorageVersionMigrations = createRealtimeHook<K8s137Resource>(
+  'storageversionmigrations',
+  'StorageVersionMigrations',
+  transformK8s137,
+  (item) => item.name
+);
+
 export const useRealtimePersistentVolumeClaims = createRealtimeHook<PersistentVolumeClaim>(
   'persistentvolumeclaims',
   'PersistentVolumeClaims',

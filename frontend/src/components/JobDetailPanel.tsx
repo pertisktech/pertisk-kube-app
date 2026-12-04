@@ -53,6 +53,7 @@ export const JobDetailPanel = ({ job, podForMetrics, onClose, onOpenYamlEditor, 
     <DrawerItem name="Status"><span className={getStatusTextClass(job.status || 'Pending')}>{job.status || 'Pending'}</span></DrawerItem>
     <DrawerItem name="Completions">{job.completions ?? '-'}</DrawerItem>
     <DrawerItem name="Duration">{job.duration ?? '-'}</DrawerItem>
+    <DrawerItem name="Scheduling">{job.scheduling || 'Basic'}</DrawerItem>
     <DrawerItem name="Age">{timeAgo(job.age)}</DrawerItem>
 
     <DrawerLabelsAnnotations labels={job.labels} annotations={job.annotations} />

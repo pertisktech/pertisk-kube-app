@@ -133,7 +133,7 @@ Resource list pages subscribe over a single WebSocket and receive watch events (
 ### Prerequisites
 - Rust 1.70+ (for backend)
 - Node.js 18+ (for frontend)
-- Kubernetes cluster (1.20+)
+- Kubernetes cluster (1.20 through 1.37.3; metrics.k8s.io v1 is preferred, with v1beta1 as fallback)
 
 ### Build / Run (workspace root)
 

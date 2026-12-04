@@ -127,6 +127,7 @@ export const VWCPage = () => {
         <h1 className="text-xl font-semibold text-text">
           VWC <span className="text-base font-normal text-text-secondary">(Validating Webhook Configuration)</span>
         </h1>
+        <p className="mt-1 text-xs text-text-secondary">Some admission policies are loaded from API server manifest files and never appear in this list.</p>
       </div>
 
       <DataTable

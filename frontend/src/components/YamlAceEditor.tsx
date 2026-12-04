@@ -1,4 +1,5 @@
-import { forwardRef, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
+import YAML from 'yaml';
 import type { CSSProperties, ReactNode } from 'react';
 import type { Ace } from 'ace-builds';
 import AceEditor from 'react-ace';
@@ -81,6 +82,38 @@ export const YamlAceEditor = forwardRef<YamlAceEditorHandle, YamlAceEditorProps>
   const theme = useTheme();
   const { settings } = useFeatureSettings();
   const editorRef = useRef<Ace.Editor | null>(null);
+  const plainSnapshotRef = useRef<string | null>(null);
+  const [kyamlActive, setKyamlActive] = useState(false);
+
+  const toKyaml = (source: string) => {
+    try {
+      const docs = YAML.parseAllDocuments(source);
+      for (const doc of docs) {
+        YAML.visit(doc, {
+          Scalar(_key, node) {
+            if (typeof node.value === 'string') node.type = 'QUOTE_DOUBLE';
+          },
+        });
+      }
+      const rendered = docs.map((doc) => String(doc)).join('');
+      return rendered.trim() ? rendered : source;
+    } catch {
+      return source;
+    }
+  };
+
+  const toggleKyaml = () => {
+    if (!kyamlActive) {
+      plainSnapshotRef.current = value;
+      onChange(toKyaml(value));
+      setKyamlActive(true);
+      return;
+    }
+    const snapshot = plainSnapshotRef.current;
+    if (snapshot != null && value === toKyaml(snapshot)) onChange(snapshot);
+    plainSnapshotRef.current = null;
+    setKyamlActive(false);
+  };
 
   const runFind = () => editorRef.current?.execCommand('find');
   const runReplace = () => editorRef.current?.execCommand('replace');
@@ -104,6 +137,17 @@ export const YamlAceEditor = forwardRef<YamlAceEditorHandle, YamlAceEditorProps>
         <div className="flex items-center justify-between gap-2 px-3 py-1 border-b border-border flex-shrink-0 bg-surface-elevated">
           <div className="min-w-0">{toolbarLeft}</div>
           <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              type="button"
+              onClick={toggleKyaml}
+              title="Show this document as KYAML, the stable Kubernetes YAML subset"
+              className={cn(
+                'inline-flex items-center rounded-md border px-2 py-1 text-[11px]',
+                kyamlActive ? 'border-primary bg-primary/15 text-primary' : 'border-border text-text-secondary hover:bg-hover',
+              )}
+            >
+              KYAML
+            </button>
             {showSearchToolbar ? <YamlSearchReplaceButtons onFind={runFind} onReplace={runReplace} /> : null}
             {toolbarRight}
           </div>

@@ -71,6 +71,22 @@ fn is_forbidden_or_missing_watch_api(err: &watcher::Error) -> bool {
     }
 }
 
+fn watch_retry_delay(error_text: &str, attempt: u32) -> u64 {
+    let lower = error_text.to_lowercase();
+    if lower.contains("429") || lower.contains("too many requests") {
+        let retry_after = lower.split("retry-after").nth(1).and_then(|rest| {
+            rest.chars()
+                .skip_while(|ch| !ch.is_ascii_digit())
+                .take_while(|ch| ch.is_ascii_digit())
+                .collect::<String>()
+                .parse::<u64>()
+                .ok()
+        });
+        return retry_after.unwrap_or_else(|| u64::from((5 * attempt.max(1)).min(60))).clamp(1, 60);
+    }
+    u64::from(attempt.min(10).max(1))
+}
+
 async fn placeholder_error_message(state: &AppState) -> Option<String> {
     if state.is_auth_placeholder() {
         Some(
@@ -1343,10 +1359,10 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                                     "pods" => watch_pods(state_clone, tx_clone).await,
                                     "namespaces" => watch_namespaces(state_clone, tx_clone).await,
                                     "deployments" => watch_deployments(state_clone, tx_clone).await,
-                                    "statefulsets" => watch_statefulsets(state_clone, tx_clone).await,
+                                    "statefulsets" => watch_fixed_dynamic(state_clone, tx_clone, "apps", "v1", "StatefulSet", "statefulsets", "statefulsets").await,
                                     "daemonsets" => watch_daemonsets(state_clone, tx_clone).await,
                                     "replicasets" => watch_replicasets(state_clone, tx_clone).await,
-                                    "jobs" => watch_jobs(state_clone, tx_clone).await,
+                                    "jobs" => watch_fixed_dynamic(state_clone, tx_clone, "batch", "v1", "Job", "jobs", "jobs").await,
                                     "cronjobs" => watch_cronjobs(state_clone, tx_clone).await,
                                     "events" => watch_events(state_clone, tx_clone).await,
                                     "nodes" => watch_nodes(state_clone, tx_clone).await,
@@ -1376,6 +1392,9 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                                     "mwc" => watch_mwcs(state_clone, tx_clone).await,
                                     "vwc" => watch_vwcs(state_clone, tx_clone).await,
                                     "crds" => watch_crds(state_clone, tx_clone).await,
+                                    "resourceclaims" | "resourceclaimtemplates" | "deviceclasses" | "devicetaintrules" | "podgroups" | "schedulingworkloads" | "storageversionmigrations" => {
+                                        watch_k8s137_resource(state_clone, tx_clone, &resource_clone).await;
+                                    }
                                     _ if resource_clone.starts_with("customresources/") => {
                                         let crd_name = resource_clone.strip_prefix("customresources/").unwrap_or("").to_string();
                                         if crd_name.is_empty() {
@@ -1430,8 +1449,7 @@ async fn watch_pods(
     state: AppState,
     tx: tokio::sync::mpsc::Sender<ServerMessage>,
 ) {
-    use k8s_openapi::api::core::v1::Pod;
-    use kube::api::ListParams;
+    use kube::api::{DynamicObject, ListParams};
 
     if let Some(message) = placeholder_error_message(&state).await {
         let _ = tx.send(ServerMessage::Error { message }).await;
@@ -1439,8 +1457,8 @@ async fn watch_pods(
     }
 
     let client = state.kube_client().await;
-
-    let api: Api<Pod> = Api::all(client);
+    let pod_resource = ApiResource::from_gvk_with_plural(&GroupVersionKind::gvk("", "v1", "Pod"), "pods");
+    let api: Api<DynamicObject> = Api::all_with(client, &pod_resource);
     
     // First, send all existing pods (excluding those marked for deletion)
     info!("Fetching initial pod list...");
@@ -1486,6 +1504,7 @@ async fn watch_pods(
     // Now watch for changes. If the watch stream drops due to transient network
     // issues, restart it so realtime pod updates keep flowing without page refresh.
     let mut retry_attempt: u32 = 0;
+    let mut last_watch_error = String::new();
     loop {
         info!("Starting pod watch stream...");
         let mut stream = std::pin::Pin::from(Box::new(watcher(api.clone(), Default::default())));
@@ -1553,6 +1572,7 @@ async fn watch_pods(
                         return;
                     }
                     error!("Watch error: {}", e);
+                    last_watch_error = e.to_string();
                     let msg = ServerMessage::Error {
                         message: format!("Watch error: {}", e),
                     };
@@ -1563,7 +1583,7 @@ async fn watch_pods(
         }
 
         retry_attempt = retry_attempt.saturating_add(1);
-        let backoff_secs = std::cmp::min(10, retry_attempt);
+        let backoff_secs = watch_retry_delay(&last_watch_error, retry_attempt);
         warn!(
             "pods watch stream ended; reconnecting in {}s (attempt {})",
             backoff_secs,
@@ -1577,8 +1597,7 @@ async fn watch_nodes(
     state: AppState,
     tx: tokio::sync::mpsc::Sender<ServerMessage>,
 ) {
-    use k8s_openapi::api::core::v1::Node;
-    use kube::api::ListParams;
+    use kube::api::{DynamicObject, ListParams};
 
     if let Some(message) = placeholder_error_message(&state).await {
         let _ = tx.send(ServerMessage::Error { message }).await;
@@ -1586,7 +1605,8 @@ async fn watch_nodes(
     }
 
     let client = state.kube_client().await;
-    let api: Api<Node> = Api::all(client);
+    let node_resource = ApiResource::from_gvk_with_plural(&GroupVersionKind::gvk("", "v1", "Node"), "nodes");
+    let api: Api<DynamicObject> = Api::all_with(client, &node_resource);
 
     info!("Fetching initial node list...");
     match api.list(&ListParams::default()).await {
@@ -1625,6 +1645,7 @@ async fn watch_nodes(
     }
 
     let mut retry_attempt: u32 = 0;
+    let mut last_watch_error = String::new();
     loop {
         info!("Starting nodes watch stream...");
         let mut stream = std::pin::Pin::from(Box::new(watcher(api.clone(), Default::default())));
@@ -1684,6 +1705,7 @@ async fn watch_nodes(
                         return;
                     }
                     error!("Watch error for nodes: {}", e);
+                    last_watch_error = e.to_string();
                     let msg = ServerMessage::Error {
                         message: format!("Watch error: {}", e),
                     };
@@ -1694,7 +1716,7 @@ async fn watch_nodes(
         }
 
         retry_attempt = retry_attempt.saturating_add(1);
-        let backoff_secs = std::cmp::min(10, retry_attempt);
+        let backoff_secs = watch_retry_delay(&last_watch_error, retry_attempt);
         warn!(
             "nodes watch stream ended; reconnecting in {}s (attempt {})",
             backoff_secs,
@@ -1905,6 +1927,7 @@ macro_rules! create_watch_fn {
             // Now watch for changes. If the watch stream drops due to transient network
             // issues, restart it so realtime updates keep flowing without page refresh.
             let mut retry_attempt: u32 = 0;
+            let mut last_watch_error = String::new();
             loop {
                 info!("Starting {} watch stream...", $resource_name);
                 let mut stream = std::pin::Pin::from(Box::new(watcher(api.clone(), Default::default())));
@@ -1954,6 +1977,7 @@ macro_rules! create_watch_fn {
                                 return;
                             }
                             error!("Watch error for {}: {}", $resource_name, e);
+                            last_watch_error = e.to_string();
                             let msg = ServerMessage::Error {
                                 message: format!("Watch error: {}", e),
                             };
@@ -1964,7 +1988,7 @@ macro_rules! create_watch_fn {
                 }
 
                 retry_attempt = retry_attempt.saturating_add(1);
-                let backoff_secs = std::cmp::min(10, retry_attempt);
+                let backoff_secs = watch_retry_delay(&last_watch_error, retry_attempt);
                 warn!(
                     "{} watch stream ended; reconnecting in {}s (attempt {})",
                     $resource_name,
@@ -1979,10 +2003,8 @@ macro_rules! create_watch_fn {
 
 // Create watch functions for each resource type
 create_watch_fn!(watch_deployments, k8s_openapi::api::apps::v1::Deployment, "deployments");
-create_watch_fn!(watch_statefulsets, k8s_openapi::api::apps::v1::StatefulSet, "statefulsets");
 create_watch_fn!(watch_daemonsets, k8s_openapi::api::apps::v1::DaemonSet, "daemonsets");
 create_watch_fn!(watch_replicasets, k8s_openapi::api::apps::v1::ReplicaSet, "replicasets");
-create_watch_fn!(watch_jobs, k8s_openapi::api::batch::v1::Job, "jobs");
 create_watch_fn!(watch_cronjobs, k8s_openapi::api::batch::v1::CronJob, "cronjobs");
 create_watch_fn!(watch_events, k8s_openapi::api::core::v1::Event, "events");
 create_watch_fn!(watch_namespaces, k8s_openapi::api::core::v1::Namespace, "namespaces");
@@ -2304,6 +2326,139 @@ async fn watch_custom_resources(
         );
         tokio::time::sleep(std::time::Duration::from_secs(backoff_secs as u64)).await;
     }
+}
+
+async fn watch_dynamic_api(
+    tx: tokio::sync::mpsc::Sender<ServerMessage>,
+    resource_name: &str,
+    api: Api<DynamicObject>,
+) {
+    use kube::api::ListParams;
+
+    info!("Fetching initial {} list...", resource_name);
+    match api.list(&ListParams::default()).await {
+        Ok(list) => {
+            for item in list.items {
+                let item_data = serde_json::to_value(&item).unwrap_or_default();
+                if tx.send(ServerMessage::ResourceUpdate {
+                    resource: resource_name.to_string(),
+                    action: "ADDED".to_string(),
+                    data: item_data,
+                }).await.is_err() {
+                    return;
+                }
+            }
+        }
+        Err(err) => {
+            if is_forbidden_or_missing_api(&err) {
+                warn!("Skipping {} watch; API is unavailable: {}", resource_name, err);
+                return;
+            }
+            error!("Failed to fetch initial {} list: {}", resource_name, err);
+            let _ = tx.send(ServerMessage::Error {
+                message: format!("Failed to fetch initial {resource_name}: {err}"),
+            }).await;
+            return;
+        }
+    }
+
+    let mut retry_attempt: u32 = 0;
+    let mut last_watch_error = String::new();
+    loop {
+        info!("Starting {} watch stream...", resource_name);
+        let mut stream = std::pin::Pin::from(Box::new(watcher(api.clone(), Default::default())));
+        while let Some(result) = stream.next().await {
+            match result {
+                Ok(event) => {
+                    retry_attempt = 0;
+                    use kube::runtime::watcher::Event;
+                    let (action, item_opt) = match event {
+                        Event::Applied(item) => ("MODIFIED", Some(item)),
+                        Event::Deleted(item) => ("DELETED", Some(item)),
+                        Event::Restarted(items) => {
+                            for item in items {
+                                let item_data = serde_json::to_value(&item).unwrap_or_default();
+                                if tx.send(ServerMessage::ResourceUpdate {
+                                    resource: resource_name.to_string(),
+                                    action: "MODIFIED".to_string(),
+                                    data: item_data,
+                                }).await.is_err() {
+                                    return;
+                                }
+                            }
+                            continue;
+                        }
+                    };
+                    if let Some(item) = item_opt {
+                        let item_data = serde_json::to_value(&item).unwrap_or_default();
+                        if tx.send(ServerMessage::ResourceUpdate {
+                            resource: resource_name.to_string(),
+                            action: action.to_string(),
+                            data: item_data,
+                        }).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+                Err(err) => {
+                    if is_forbidden_or_missing_watch_api(&err) {
+                        warn!("Stopping {} watch; API is unavailable: {}", resource_name, err);
+                        return;
+                    }
+                    error!("Watch error for {}: {}", resource_name, err);
+                    last_watch_error = err.to_string();
+                    let _ = tx.send(ServerMessage::Error {
+                        message: format!("Watch error: {err}"),
+                    }).await;
+                    break;
+                }
+            }
+        }
+
+        retry_attempt = retry_attempt.saturating_add(1);
+        let backoff_secs = watch_retry_delay(&last_watch_error, retry_attempt);
+        warn!(
+            "{} watch stream ended; reconnecting in {}s (attempt {})",
+            resource_name, backoff_secs, retry_attempt
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
+    }
+}
+
+async fn watch_fixed_dynamic(
+    state: AppState,
+    tx: tokio::sync::mpsc::Sender<ServerMessage>,
+    group: &str,
+    version: &str,
+    kind: &str,
+    plural: &str,
+    resource_name: &str,
+) {
+    if let Some(message) = placeholder_error_message(&state).await {
+        let _ = tx.send(ServerMessage::Error { message }).await;
+        return;
+    }
+    let client = state.kube_client().await;
+    let resource = ApiResource::from_gvk_with_plural(&GroupVersionKind::gvk(group, version, kind), plural);
+    let api: Api<DynamicObject> = Api::all_with(client, &resource);
+    watch_dynamic_api(tx, resource_name, api).await;
+}
+
+async fn watch_k8s137_resource(
+    state: AppState,
+    tx: tokio::sync::mpsc::Sender<ServerMessage>,
+    resource_name: &str,
+) {
+    if let Some(message) = placeholder_error_message(&state).await {
+        let _ = tx.send(ServerMessage::Error { message }).await;
+        return;
+    }
+    let client = state.kube_client().await;
+    let Some(api) = crate::handlers::k8s137::open_k8s137_all(client, resource_name).await else {
+        info!("{resource_name} is not available on this cluster");
+        return;
+    };
+    watch_dynamic_api(tx, resource_name, api).await;
 }
 
 #[cfg(test)]

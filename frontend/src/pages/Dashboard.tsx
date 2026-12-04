@@ -329,6 +329,12 @@ export const Dashboard = () => {
                 <span className="font-medium text-text">
                   {dashboard?.kube_version || 'Unknown'}
                 </span>
+                {dashboard?.metrics_api_version && (
+                  <>
+                    {' • '}
+                    <span className="font-medium text-text">{dashboard.metrics_api_version}</span>
+                  </>
+                )}
               </span>
               <span>Updated {new Date().toLocaleTimeString()}</span>
             </div>
@@ -466,7 +472,7 @@ export const Dashboard = () => {
                 </span>
               </span>
               <span>
-                {dashboard?.cluster_name || 'kubernetes-cluster'} • {dashboard?.kube_version || 'Unknown'}
+                {dashboard?.cluster_name || 'kubernetes-cluster'} • {dashboard?.kube_version || 'Unknown'}{dashboard?.metrics_api_version ? ` • ${dashboard.metrics_api_version}` : ''}
               </span>
             </div>
           </div>

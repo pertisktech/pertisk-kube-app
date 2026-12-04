@@ -1981,6 +1981,7 @@ dependencies = [
  "cron",
  "flate2",
  "futures-util",
+ "http 1.4.0",
  "hyper 1.8.1",
  "jsonwebtoken",
  "k8s-openapi",

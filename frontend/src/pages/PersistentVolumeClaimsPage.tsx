@@ -40,6 +40,7 @@ export const PersistentVolumeClaimsPage = () => {
   const [confirmDelete, setConfirmDelete] = useState<{ keys: string[]; label: string } | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [sortState, setSortState] = useState<{ key: PVCSortKey; direction: 'asc' | 'desc' }>({ key: 'age', direction: 'desc' });
+  const [idleOnly, setIdleOnly] = useState(false);
 
 
   const handleDeleteSingle = async (namespace: string, name: string) => {
@@ -103,7 +104,12 @@ export const PersistentVolumeClaimsPage = () => {
       },
       width: '12%',
     },
-    { header: 'Storage Class', accessor: 'storage_class' as const, width: '12%' },
+    { header: 'Storage Class', accessor: 'storage_class' as const, width: '10%' },
+    {
+      header: 'Unused since',
+      accessor: (pvc: PersistentVolumeClaim) => pvc.unused && pvc.unused_since ? timeAgo(pvc.unused_since) : '-',
+      width: '12%',
+    },
     { header: 'Age', accessor: (pvc: PersistentVolumeClaim) => timeAgo(pvc.age), width: '10%', sortable: true, sortKey: 'age' },
   ];
 
@@ -111,6 +117,7 @@ export const PersistentVolumeClaimsPage = () => {
     let source = data || [];
     if (selectedNamespaces.length > 0) source = source.filter((p) => selectedNamespaces.includes(p.namespace));
     if (resourceNameFilter.trim()) source = source.filter((p) => matchesResourceNameFilter(p.name, resourceNameFilter));
+    if (idleOnly) source = source.filter((p) => p.unused);
     const withId = source.map((p) => ({ ...p, id: `${p.namespace}/${p.name}` }));
     const f = sortState.direction === 'asc' ? 1 : -1;
     return withId.sort((a, b) => {
@@ -121,7 +128,7 @@ export const PersistentVolumeClaimsPage = () => {
       const at = Date.parse(a.age || ''); const bt = Date.parse(b.age || '');
       return ((Number.isNaN(at) ? 0 : at) - (Number.isNaN(bt) ? 0 : bt)) * f;
     });
-  }, [data, sortState, selectedNamespaces, resourceNameFilter]);
+  }, [data, sortState, selectedNamespaces, resourceNameFilter, idleOnly]);
 
 
   const handleOpenYamlEditorFromPanel = async (item: PersistentVolumeClaim) => {
@@ -142,6 +149,13 @@ export const PersistentVolumeClaimsPage = () => {
     <div className="space-y-4">
       <div>
         <h1 className="text-xl font-semibold text-text">Persistent Volume Claims <span className="text-base font-normal text-text-secondary">(Manage PersistentVolumeClaim resources in your namespaces.)</span></h1>
+        <button
+          type="button"
+          onClick={() => setIdleOnly((current) => !current)}
+          className={`mt-2 inline-flex items-center rounded-md border px-2.5 py-1 text-xs ${idleOnly ? 'border-primary bg-primary/15 text-primary' : 'border-border text-text-secondary hover:bg-hover'}`}
+        >
+          {idleOnly ? 'Showing idle volumes' : 'Show idle volumes'}
+        </button>
       </div>
 
       <div className="space-y-2">

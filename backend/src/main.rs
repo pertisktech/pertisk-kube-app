@@ -39,6 +39,7 @@ pub mod utils;
 use auth::{login, refresh_token};
 use handlers::{
     config::*,
+    k8s137::*,
     crd::*,
     helm::*,
     namespaces::*,
@@ -317,6 +318,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/mwcs", get(list_mwcs))
         .route("/mwcs/:name/yaml", get(get_mwc_yaml).put(update_mwc_yaml))
         .route("/mwcs/:name", delete(delete_mwc))
+        .route("/k8s137/:kind", get(list_k8s137))
+        .route("/k8s137/:kind/:namespace/:name/yaml", get(get_k8s137_yaml))
+        .route("/k8s137/:kind/:namespace/:name", delete(delete_k8s137))
         .route("/vwcs", get(list_vwcs))
         .route("/vwcs/:name/yaml", get(get_vwc_yaml).put(update_vwc_yaml))
         .route("/vwcs/:name", delete(delete_vwc))

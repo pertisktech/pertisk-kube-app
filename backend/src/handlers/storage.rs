@@ -162,6 +162,15 @@ pub async fn list_persistent_volume_claims(State(state): State<AppState>) -> imp
                         .and_then(|s| s.storage_class_name.clone())
                         .unwrap_or_else(|| "-".into());
 
+                    let unused_condition = pvc.status.as_ref().and_then(|status| status.conditions.as_ref()).and_then(|conditions| {
+                        conditions.iter().find(|condition| condition.type_ == "Unused" && condition.status == "True")
+                    });
+                    let unused = unused_condition.is_some();
+                    let unused_since = unused_condition
+                        .and_then(|condition| condition.last_transition_time.as_ref())
+                        .map(|time| time.0.to_rfc3339());
+                    let unused_reason = unused_condition.and_then(|condition| condition.reason.clone());
+
                     let age = pvc
                         .metadata
                         .creation_timestamp
@@ -190,6 +199,9 @@ pub async fn list_persistent_volume_claims(State(state): State<AppState>) -> imp
                         capacity,
                         access_modes,
                         storage_class,
+                        unused,
+                        unused_since,
+                        unused_reason,
                         age,
                         labels,
                         annotations,

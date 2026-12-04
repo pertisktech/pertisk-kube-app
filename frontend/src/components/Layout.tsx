@@ -192,6 +192,10 @@ const STORAGE_ITEMS: NavItem[] = [
   { label: 'PVC', path: '/storage/pvc', icon: HardDrive },
   { label: 'PV', path: '/storage/pv', icon: DatabaseZap },
   { label: 'Storage Classes', path: '/storage/storageclasses', icon: Layers3 },
+  { label: 'Resource Claims', path: '/storage/resourceclaims', icon: Cpu },
+  { label: 'Claim Templates', path: '/storage/resourceclaimtemplates', icon: Copy },
+  { label: 'Device Classes', path: '/storage/deviceclasses', icon: Layers },
+  { label: 'Device Taints', path: '/storage/devicetaints', icon: ShieldAlert },
 ];
 
 function getErrorMessage(err: unknown): string | null {
@@ -224,6 +228,7 @@ const CONFIG_ITEMS: NavItem[] = [
   { label: 'Leases', path: '/config/leases', icon: Timer },
   { label: 'MWC', path: '/config/mwc', icon: FilePenLine },
   { label: 'VWC', path: '/config/vwc', icon: FileCheck },
+  { label: 'Storage Migrations', path: '/config/storage-migrations', icon: Database },
 ];
 
 const WORKLOAD_ITEMS: NavItem[] = [
@@ -235,6 +240,8 @@ const WORKLOAD_ITEMS: NavItem[] = [
   { label: 'ReplicaSet', path: '/replicasets', icon: Copy },
   { label: 'Jobs', path: '/jobs', icon: Briefcase },
   { label: 'CronJob', path: '/cronjobs', icon: CalendarClock },
+  { label: 'Pod Groups', path: '/podgroups', icon: Boxes },
+  { label: 'Scheduling Workloads', path: '/scheduling-workloads', icon: Workflow },
 ];
 
 interface BreadcrumbItem {

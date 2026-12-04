@@ -9,7 +9,6 @@ use chrono::Utc;
 use cron::Schedule;
 use kube::{
     api::{DeleteParams, ListParams, Patch, PatchParams, PostParams},
-    core::{ApiResource, DynamicObject, GroupVersionKind},
     Api,
 };
 use std::collections::{HashMap, HashSet};
@@ -86,18 +85,14 @@ fn map_apply_error(err: &kube::Error) -> (StatusCode, String) {
 }
 
 async fn collect_workload_metric_totals(state: &AppState) -> WorkloadMetricTotals {
-    let pod_metrics_resource =
-        ApiResource::from_gvk(&GroupVersionKind::gvk("metrics.k8s.io", "v1beta1", "PodMetrics"));
-    let metrics_api: Api<DynamicObject> = Api::all_with(state.kube_client().await, &pod_metrics_resource);
-
-    let metrics_list = match metrics_api.list(&ListParams::default()).await {
-        Ok(list) => list,
+    let metrics_items = match list_metric_objects(state.kube_client().await, "PodMetrics").await {
+        Ok(items) => items,
         Err(_) => return WorkloadMetricTotals::default(),
     };
 
     let mut totals = WorkloadMetricTotals::default();
 
-    for metric in metrics_list.items {
+    for metric in metrics_items {
         let metric_value = match serde_json::to_value(&metric) {
             Ok(value) => value,
             Err(_) => continue,
@@ -3729,6 +3724,7 @@ pub async fn get_dashboard_summary(State(state): State<AppState>) -> impl IntoRe
         cronjobs,
         events,
         kube_version,
+        metrics_api_version,
     ) = tokio::join!(
         count_list_with_timeout!("namespaces", namespaces_api, cached_summary.as_ref().map(|s| s.namespaces).unwrap_or(0)),
         count_list_with_timeout!("pods", pods_api, cached_summary.as_ref().map(|s| s.pods).unwrap_or(0)),
@@ -3749,6 +3745,19 @@ pub async fn get_dashboard_summary(State(state): State<AppState>) -> impl IntoRe
                 Err(_) => {
                     warn!(timeout_ms = dashboard_list_timeout_ms, "API server version request timed out for dashboard summary");
                     cached_summary.as_ref().and_then(|s| s.kube_version.clone())
+                }
+            }
+        },
+        async {
+            match tokio::time::timeout(timeout, list_metric_objects(client.clone(), "NodeMetrics")).await {
+                Ok(Ok(_)) => current_metrics_api_version().map(|version| format!("metrics.k8s.io/{version}")),
+                Ok(Err(err)) => {
+                    warn!(error = %err, "Metrics API probe failed for dashboard summary");
+                    cached_summary.as_ref().and_then(|s| s.metrics_api_version.clone())
+                }
+                Err(_) => {
+                    warn!(timeout_ms = dashboard_list_timeout_ms, "Metrics API probe timed out for dashboard summary");
+                    cached_summary.as_ref().and_then(|s| s.metrics_api_version.clone())
                 }
             }
         }
@@ -3785,6 +3794,7 @@ pub async fn get_dashboard_summary(State(state): State<AppState>) -> impl IntoRe
         cluster_name,
         api_endpoint,
         kube_version,
+        metrics_api_version,
     };
 
     {

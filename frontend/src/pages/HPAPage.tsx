@@ -12,7 +12,8 @@ import { openPanelTab } from '../components/BottomPanel';
 
 type HPASortKey = 'name' | 'namespace' | 'reference' | 'current_replicas' | 'targets' | 'desired_replicas' | 'status' | 'age';
 
-const getHpaStatus = (hpa: HPA): 'Scaling Up' | 'Scaling Down' | 'Stable' => {
+const getHpaStatus = (hpa: HPA): 'Scaled to zero' | 'Scaling Up' | 'Scaling Down' | 'Stable' => {
+  if (hpa.scaled_to_zero) return 'Scaled to zero';
   if ((hpa.desired_replicas ?? 0) > (hpa.current_replicas ?? 0)) return 'Scaling Up';
   if ((hpa.desired_replicas ?? 0) < (hpa.current_replicas ?? 0)) return 'Scaling Down';
   return 'Stable';
@@ -211,7 +212,11 @@ export const HPAPage = () => {
       header: 'Status',
       accessor: (hpa: HPA) => {
         const status = getHpaStatus(hpa);
-        const statusClass = status === 'Stable' ? 'status-green' : 'status-yellow';
+        const statusClass = status === 'Scaled to zero'
+          ? 'bg-primary/15 text-primary'
+          : status === 'Stable'
+            ? 'status-green'
+            : 'status-yellow';
         return (
           <span className={`inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-xs font-medium ${statusClass}`}>
             {status}
@@ -266,7 +271,7 @@ export const HPAPage = () => {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold text-text">HPA <span className="text-base font-normal text-text-secondary">(Manage Horizontal Pod Autoscalers)</span></h1>
+        <h1 className="text-xl font-semibold text-text">HPA <span className="text-base font-normal text-text-secondary">(Manage Horizontal Pod Autoscalers. Scale-to-zero is available for object and external metrics.)</span></h1>
       </div>
 
       <div

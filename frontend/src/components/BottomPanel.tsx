@@ -345,6 +345,32 @@ spec:
 `,
   },
   {
+    key: 'HorizontalPodAutoscalerScaleToZero',
+    label: 'HPA scale to zero',
+    template: `apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: queue-consumer-hpa
+  namespace: default
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: queue-consumer
+  # Object and external metrics can scale to zero. CPU and memory cannot.
+  minReplicas: 0
+  maxReplicas: 10
+  metrics:
+    - type: External
+      external:
+        metric:
+          name: queue_depth
+        target:
+          type: AverageValue
+          averageValue: "5"
+`,
+  },
+  {
     key: 'PodDisruptionBudget',
     label: 'PodDisruptionBudget',
     template: `apiVersion: policy/v1
