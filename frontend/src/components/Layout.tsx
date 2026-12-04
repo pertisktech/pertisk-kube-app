@@ -83,7 +83,9 @@ import {
   listOmniClusters,
   omniUpdateKubeconfig,
   listGcpClusters,
+  gcpUpdateKubeconfig,
   listAzureClusters,
+  azureUpdateKubeconfig,
 } from '../utils/tauriDesktop';
 import { isDesktopRuntime } from '../utils/desktopBridge';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -1424,6 +1426,42 @@ export const Layout = () => {
           await applyClusterSelection('', contextName);
         } catch (err) {
           toast.error(`Failed to import Omni cluster: ${getErrorMessage(err) ?? String(err)}`);
+          setKubeconfigSwitching(false);
+        }
+      })();
+      return;
+    }
+
+    if (clusterImportTab === 'cloud' && cloudProvider === 'gcp') {
+      const cluster = gcpClusters.find((item) => (item?.name || '') === selectedClusterContext);
+      const location = String(cluster?.location || cluster?.zone || '').trim();
+      void (async () => {
+        setKubeconfigSwitching(true);
+        try {
+          const contextName = await gcpUpdateKubeconfig(trimmedGcpProjectId, selectedClusterContext, location);
+          await applyClusterSelection('', contextName);
+        } catch (err) {
+          toast.error(`Failed to import GKE cluster: ${getErrorMessage(err) ?? String(err)}`);
+          setKubeconfigSwitching(false);
+        }
+      })();
+      return;
+    }
+
+    if (clusterImportTab === 'cloud' && cloudProvider === 'azure') {
+      const cluster = azureClusters.find((item) => (item?.name || '') === selectedClusterContext);
+      const resourceGroup = String(cluster?.resourceGroup || cluster?.resource_group || '').trim();
+      void (async () => {
+        setKubeconfigSwitching(true);
+        try {
+          const contextName = await azureUpdateKubeconfig(
+            trimmedAzureSubscriptionId,
+            selectedClusterContext,
+            resourceGroup,
+          );
+          await applyClusterSelection('', contextName);
+        } catch (err) {
+          toast.error(`Failed to import AKS cluster: ${getErrorMessage(err) ?? String(err)}`);
           setKubeconfigSwitching(false);
         }
       })();

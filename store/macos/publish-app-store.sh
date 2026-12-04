@@ -28,7 +28,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 VERSION="${VERSION:-1.0.0}"
-BUILD="${BUILD:-3}"
+BUILD="${BUILD:-4}"
 BUNDLE_ID="com.pertisk.ptkublet"
 APP_NAME="Pertisk Kube"
 DIST_DIR="$ROOT/store/macos/dist"

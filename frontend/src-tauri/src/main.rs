@@ -422,6 +422,20 @@ fn forward_env_if_present(command: &mut Command, key: &str) {
     }
 }
 
+fn pin_real_home(command: &mut Command) {
+    if let Some(home) = resolve_home_dir() {
+        command.env("HOME", home);
+    }
+}
+
+fn ensure_default_kubeconfig() -> Result<PathBuf, String> {
+    let home = resolve_home_dir()
+        .ok_or_else(|| "could not resolve the real home directory".to_string())?;
+    let dir = home.join(".kube");
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    Ok(dir.join("config"))
+}
+
 fn configure_sidecar_environment(command: &mut Command) {
     if let Some(path) = sidecar_path() {
         command.env("PATH", path);
@@ -2099,9 +2113,10 @@ fn list_eks_clusters(
         cmd.env("PATH", path);
     }
 
-    for key in ["HOME", "USER", "LOGNAME", "SHELL", "AWS_PROFILE", "AWS_CONFIG_FILE"] {
+    for key in ["USER", "LOGNAME", "SHELL", "AWS_PROFILE", "AWS_CONFIG_FILE"] {
         forward_env_if_present(&mut cmd, key);
     }
+    pin_real_home(&mut cmd);
 
     cmd.env("AWS_ACCESS_KEY_ID", &access_key)
         .env("AWS_SECRET_ACCESS_KEY", &secret_key)
@@ -2175,7 +2190,7 @@ fn describe_eks_cluster_arn(access_key: &str, secret_key: &str, session_token: &
     if !session_token.is_empty() {
         cmd.env("AWS_SESSION_TOKEN", session_token);
     }
-    if let Some(home) = env_value("HOME") { cmd.env("HOME", home); }
+    pin_real_home(&mut cmd);
 
     let output = cmd.output().ok()?;
     if !output.status.success() {
@@ -2218,11 +2233,15 @@ fn aws_eks_update_kubeconfig(
         }
     };
 
+    let kubeconfig = ensure_default_kubeconfig()?;
+    let kubeconfig_arg = kubeconfig.to_string_lossy().to_string();
+
     let mut cmd = Command::new(aws_bin);
     cmd.args([
         "eks", "update-kubeconfig",
         "--name", &cluster_name,
         "--region", &region,
+        "--kubeconfig", &kubeconfig_arg,
     ])
     .stdin(Stdio::null());
 
@@ -2230,9 +2249,11 @@ fn aws_eks_update_kubeconfig(
         cmd.env("PATH", path);
     }
 
-    for key in ["HOME", "USER", "LOGNAME", "SHELL", "AWS_PROFILE", "AWS_CONFIG_FILE", "KUBECONFIG"] {
+    for key in ["USER", "LOGNAME", "SHELL", "AWS_PROFILE", "AWS_CONFIG_FILE"] {
         forward_env_if_present(&mut cmd, key);
     }
+    pin_real_home(&mut cmd);
+    cmd.env("KUBECONFIG", &kubeconfig_arg);
 
     cmd.env("AWS_ACCESS_KEY_ID", &access_key)
         .env("AWS_SECRET_ACCESS_KEY", &secret_key)
@@ -2532,8 +2553,10 @@ fn omni_update_kubeconfig(
         omnictl_args.push(keys_dir.to_string_lossy().to_string());
     }
     
+    let kubeconfig = ensure_default_kubeconfig()?;
     omnictl_args.extend(vec![
         "kubeconfig".to_string(),
+        kubeconfig.to_string_lossy().to_string(),
         "--cluster".to_string(),
         cluster_name.clone(),
         "--merge".to_string(),
@@ -2568,9 +2591,11 @@ fn omni_update_kubeconfig(
         cmd.env("SIDEROV1_KEYS_DIR", keys_dir);
     }
 
-    for key in ["HOME", "USER", "LOGNAME", "SHELL", "OMNICONFIG", "TALOSCONFIG", "KUBECONFIG", "SIDEROV1_KEYS_DIR"] {
+    for key in ["USER", "LOGNAME", "SHELL", "OMNICONFIG", "TALOSCONFIG", "SIDEROV1_KEYS_DIR"] {
         forward_env_if_present(&mut cmd, key);
     }
+    pin_real_home(&mut cmd);
+    cmd.env("KUBECONFIG", &kubeconfig);
 
     let output = cmd
         .output()
@@ -2841,9 +2866,10 @@ fn list_omni_clusters(
             }
         }
 
-        for key in ["HOME", "USER", "LOGNAME", "SHELL", "OMNICONFIG", "TALOSCONFIG", "KUBECONFIG", "SIDEROV1_KEYS_DIR"] {
+        for key in ["USER", "LOGNAME", "SHELL", "OMNICONFIG", "TALOSCONFIG", "SIDEROV1_KEYS_DIR"] {
             forward_env_if_present(&mut cmd, key);
         }
+        pin_real_home(&mut cmd);
 
         let output = match cmd.output() {
             Ok(v) => v,
@@ -2995,9 +3021,10 @@ fn list_gcp_clusters(
         cmd.env("PATH", path);
     }
 
-    for key in ["HOME", "USER", "LOGNAME", "SHELL", "GOOGLE_APPLICATION_CREDENTIALS"] {
+    for key in ["USER", "LOGNAME", "SHELL", "GOOGLE_APPLICATION_CREDENTIALS"] {
         forward_env_if_present(&mut cmd, key);
     }
+    pin_real_home(&mut cmd);
 
     let output = cmd
         .output()
@@ -3059,9 +3086,10 @@ fn list_azure_clusters(
         cmd.env("PATH", path);
     }
 
-    for key in ["HOME", "USER", "LOGNAME", "SHELL", "AZURE_SUBSCRIPTION_ID", "AZURE_TENANT_ID"] {
+    for key in ["USER", "LOGNAME", "SHELL", "AZURE_SUBSCRIPTION_ID", "AZURE_TENANT_ID"] {
         forward_env_if_present(&mut cmd, key);
     }
+    pin_real_home(&mut cmd);
 
     let output = cmd
         .output()
@@ -3090,6 +3118,129 @@ fn list_azure_clusters(
         .ok_or_else(|| "unexpected az output format".to_string())?;
 
     Ok(clusters)
+}
+
+#[tauri::command]
+fn gcp_update_kubeconfig(
+    project_id: String,
+    cluster_name: String,
+    location: String,
+) -> Result<String, String> {
+    let project_id = project_id.trim().to_string();
+    let cluster_name = cluster_name.trim().to_string();
+    let location = location.trim().to_string();
+    if project_id.is_empty() || cluster_name.is_empty() || location.is_empty() {
+        return Err("GCP project, cluster name, and location are required".to_string());
+    }
+
+    let gcloud_bin = resolve_executable_command("gcloud")
+        .ok_or_else(|| "failed to resolve 'gcloud' command on PATH".to_string())?;
+    let kubeconfig = ensure_default_kubeconfig()?;
+    let kubeconfig_arg = kubeconfig.to_string_lossy().to_string();
+    let context_name = format!("gke_{project_id}_{location}_{cluster_name}");
+
+    let mut cmd = Command::new(gcloud_bin);
+    cmd.args([
+        "container",
+        "clusters",
+        "get-credentials",
+        &cluster_name,
+        "--project",
+        &project_id,
+        "--location",
+        &location,
+    ])
+    .stdin(Stdio::null());
+
+    if let Some(path) = sidecar_path() {
+        cmd.env("PATH", path);
+    }
+    for key in ["USER", "LOGNAME", "SHELL", "GOOGLE_APPLICATION_CREDENTIALS"] {
+        forward_env_if_present(&mut cmd, key);
+    }
+    pin_real_home(&mut cmd);
+    cmd.env("KUBECONFIG", &kubeconfig_arg);
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("failed to run gcloud container clusters get-credentials: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!(
+                "gcloud container clusters get-credentials failed with status {}",
+                output.status
+            )
+        } else {
+            format!("gcloud container clusters get-credentials failed: {stderr}")
+        });
+    }
+
+    app_log(format!(
+        "[gcp] update-kubeconfig context={context_name} file={kubeconfig_arg}"
+    ));
+    Ok(context_name)
+}
+
+#[tauri::command]
+fn azure_update_kubeconfig(
+    subscription_id: String,
+    cluster_name: String,
+    resource_group: String,
+) -> Result<String, String> {
+    let subscription_id = subscription_id.trim().to_string();
+    let cluster_name = cluster_name.trim().to_string();
+    let resource_group = resource_group.trim().to_string();
+    if subscription_id.is_empty() || cluster_name.is_empty() || resource_group.is_empty() {
+        return Err("Azure subscription, cluster name, and resource group are required".to_string());
+    }
+
+    let az_bin = resolve_executable_command("az")
+        .ok_or_else(|| "failed to resolve 'az' command on PATH".to_string())?;
+    let kubeconfig = ensure_default_kubeconfig()?;
+    let kubeconfig_arg = kubeconfig.to_string_lossy().to_string();
+
+    let mut cmd = Command::new(az_bin);
+    cmd.args([
+        "aks",
+        "get-credentials",
+        "--subscription",
+        &subscription_id,
+        "--name",
+        &cluster_name,
+        "--resource-group",
+        &resource_group,
+        "--file",
+        &kubeconfig_arg,
+        "--overwrite-existing",
+    ])
+    .stdin(Stdio::null());
+
+    if let Some(path) = sidecar_path() {
+        cmd.env("PATH", path);
+    }
+    for key in ["USER", "LOGNAME", "SHELL", "AZURE_SUBSCRIPTION_ID", "AZURE_TENANT_ID"] {
+        forward_env_if_present(&mut cmd, key);
+    }
+    pin_real_home(&mut cmd);
+    cmd.env("KUBECONFIG", &kubeconfig_arg);
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("failed to run az aks get-credentials: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("az aks get-credentials failed with status {}", output.status)
+        } else {
+            format!("az aks get-credentials failed: {stderr}")
+        });
+    }
+
+    app_log(format!(
+        "[azure] update-kubeconfig context={cluster_name} file={kubeconfig_arg}"
+    ));
+    Ok(cluster_name)
 }
 
 fn ensure_process_home_env() {
@@ -3133,7 +3284,9 @@ fn main() {
             omni_update_kubeconfig,
             list_omni_clusters,
             list_gcp_clusters,
-            list_azure_clusters
+            gcp_update_kubeconfig,
+            list_azure_clusters,
+            azure_update_kubeconfig
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

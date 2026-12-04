@@ -301,3 +301,29 @@ export async function listAzureClusters(
     subscriptionId,
   });
 }
+
+export async function gcpUpdateKubeconfig(
+  projectId: string,
+  clusterName: string,
+  location: string,
+): Promise<string> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('gcp_update_kubeconfig', {
+    projectId,
+    clusterName,
+    location,
+  });
+}
+
+export async function azureUpdateKubeconfig(
+  subscriptionId: string,
+  clusterName: string,
+  resourceGroup: string,
+): Promise<string> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('azure_update_kubeconfig', {
+    subscriptionId,
+    clusterName,
+    resourceGroup,
+  });
+}
