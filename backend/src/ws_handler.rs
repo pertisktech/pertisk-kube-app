@@ -154,14 +154,79 @@ struct HostShellSpec {
     env: Vec<(String, String)>,
 }
 
-fn host_shell_spec() -> HostShellSpec {
-    let home = env::var("HOME").unwrap_or_else(|_| "/home/appuser".to_string());
-    let configured = env::var("SHELL").unwrap_or_default();
-    let program = [configured.as_str(), "/bin/zsh", "/bin/bash", "/bin/sh"]
+fn host_shell_program(configured: &str) -> String {
+    let configured_is_zsh = std::path::Path::new(configured)
+        .file_name()
+        .and_then(|name| name.to_str())
+        == Some("zsh");
+    let mut candidates = Vec::new();
+    if configured_is_zsh {
+        candidates.push(configured);
+    }
+    candidates.extend(["/bin/zsh", "/opt/homebrew/bin/zsh", configured, "/bin/bash", "/bin/sh"]);
+    candidates
         .into_iter()
         .find(|candidate| !candidate.is_empty() && std::path::Path::new(candidate).is_file())
         .unwrap_or("/bin/sh")
-        .to_string();
+        .to_string()
+}
+
+fn prepare_zsh_dotdir() -> Option<String> {
+    let dir = std::env::temp_dir().join(format!("pertisk-zsh-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).ok()?;
+    let files = [
+        (
+            ".zshenv",
+            "unsetopt HIST_FCNTL_LOCK\n\
+             if [[ -r \"$HOME/.zshenv\" ]]; then\n  source \"$HOME/.zshenv\"\nfi\n",
+        ),
+        (
+            ".zprofile",
+            "if [[ -r \"$HOME/.zprofile\" ]]; then\n  source \"$HOME/.zprofile\"\nfi\n",
+        ),
+        (
+            ".zlogin",
+            "if [[ -r \"$HOME/.zlogin\" ]]; then\n  source \"$HOME/.zlogin\"\nfi\n",
+        ),
+        (
+            ".zshrc",
+            // No controlling terminal, so `setopt monitor` cannot succeed. Powerlevel10k
+            // treats that as a fatal gitstatus error. ~/.p10k.zsh also clears the flag and
+            // reloads, so set it again and skip the worker that needs job control.
+            "if [[ ! -t 0 || ! -t 1 ]]; then\n\
+               typeset -g POWERLEVEL9K_DISABLE_GITSTATUS=true\n\
+               typeset -g POWERLEVEL9K_INSTANT_PROMPT=off\n\
+             fi\n\
+             unsetopt HIST_FCNTL_LOCK\n\
+             if [[ -r \"$HOME/.zshrc\" ]]; then\n  source \"$HOME/.zshrc\"\nfi\n\
+             if [[ ! -t 0 || ! -t 1 ]]; then\n\
+               typeset -g POWERLEVEL9K_DISABLE_GITSTATUS=true\n\
+               typeset -g POWERLEVEL9K_INSTANT_PROMPT=off\n\
+               function _p9k_worker_start { return 0 }\n\
+             fi\n\
+             unsetopt HIST_FCNTL_LOCK\n\
+             if [[ -n \"$PERTISK_TOOL_BIN_DIR\" ]]; then\n\
+               case \":$PATH:\" in\n\
+                 *:$PERTISK_TOOL_BIN_DIR:*) ;;\n\
+                 *) export PATH=\"$PERTISK_TOOL_BIN_DIR:$PATH\" ;;\n\
+               esac\n\
+             fi\n",
+        ),
+    ];
+    for (name, contents) in files {
+        std::fs::write(dir.join(name), contents).ok()?;
+    }
+    Some(dir.to_string_lossy().into_owned())
+}
+
+fn host_shell_spec() -> HostShellSpec {
+    let home = env::var("HOME").unwrap_or_else(|_| "/home/appuser".to_string());
+    let configured = env::var("SHELL").unwrap_or_default();
+    let program = host_shell_program(&configured);
+    let is_zsh = std::path::Path::new(&program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        == Some("zsh");
 
     let mut env_pairs = vec![
         ("HOME".to_string(), home.clone()),
@@ -170,6 +235,11 @@ fn host_shell_spec() -> HostShellSpec {
         ("TERM".to_string(), "xterm-256color".to_string()),
         ("LANG".to_string(), "en_US.UTF-8".to_string()),
     ];
+    if is_zsh {
+        if let Some(dotdir) = prepare_zsh_dotdir() {
+            env_pairs.push(("ZDOTDIR".to_string(), dotdir));
+        }
+    }
     if let Ok(tool_dir) = env::var("PERTISK_TOOL_BIN_DIR") {
         if !tool_dir.trim().is_empty() {
             env_pairs.push(("PERTISK_TOOL_BIN_DIR".to_string(), tool_dir));
@@ -191,11 +261,14 @@ fn host_shell_spec() -> HostShellSpec {
         }
     }
 
+    let args = if is_zsh {
+        vec!["-i".to_string(), "-l".to_string()]
+    } else {
+        vec!["-i".to_string()]
+    };
     HostShellSpec {
         program,
-        // Interactive, but not a login shell: /etc/zprofile replaces PATH and would
-        // drop the bundled tool directory that contains ktail.
-        args: vec!["-i".to_string()],
+        args,
         env: env_pairs,
     }
 }

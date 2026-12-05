@@ -19,6 +19,21 @@
 		<string>/.azure/</string>
 		<string>/.talos/</string>
 		<string>/.config/gcloud/</string>
+		<string>/.config/ktail/</string>
+		<string>/.zshrc</string>
+		<string>/.zprofile</string>
+		<string>/.zshenv</string>
+		<string>/.zlogin</string>
+		<string>/.zlogout</string>
+		<string>/.zsh_history</string>
+		<string>/.zcompdump</string>
+		<string>/.p10k.zsh</string>
+		<string>/.oh-my-zsh/</string>
+		<string>/.cache/</string>
+		<string>/.orbstack/</string>
+		<string>/.openclaw/</string>
+		<string>/.cargo/</string>
+		<string>/.docker/</string>
 	</array>
 	<key>com.apple.security.temporary-exception.files.absolute-path.read-only</key>
 	<array>
