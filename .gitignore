@@ -51,6 +51,7 @@ frontend/src-tauri/frontend/
 frontend/src-tauri/target/
 *.dmg
 *.app
+*.pkg
 *.AppImage
 *.deb
 *.rpm
