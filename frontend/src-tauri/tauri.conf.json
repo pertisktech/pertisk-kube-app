@@ -29,7 +29,8 @@
     "active": true,
     "targets": "all",
     "resources": {
-      "bundle-resources/pertisk-kube-backend": "pertisk-kube-backend"
+      "bundle-resources/pertisk-kube-backend": "sidecars/pertisk-kube-backend",
+      "bundle-resources/ktail": "ktail"
     },
     "icon": [
       "icons/icon.png",

@@ -304,9 +304,22 @@ const openRealtimeSharedSocket = () => {
   void connect();
 };
 
+const K8S137_SNAPSHOT_RESOURCES = new Set([
+  'resourceclaims',
+  'resourceclaimtemplates',
+  'deviceclasses',
+  'devicetaintrules',
+  'podgroups',
+  'schedulingworkloads',
+  'storageversionmigrations',
+]);
+
 const realtimeSnapshotUrl = (resourceType: string): string => {
   if (resourceType === 'helmreleases') {
     return '/api/helm/releases';
+  }
+  if (K8S137_SNAPSHOT_RESOURCES.has(resourceType)) {
+    return `/api/k8s137/${resourceType}`;
   }
   return `/api/${resourceType}`;
 };

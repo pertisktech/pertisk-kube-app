@@ -26,9 +26,12 @@
 
 set -euo pipefail
 
+# Cursor's sandbox exports CARGO_TARGET_DIR. A release must use the workspace target.
+unset CARGO_TARGET_DIR
+
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 VERSION="${VERSION:-1.0.0}"
-BUILD="${BUILD:-4}"
+BUILD="${BUILD:-6}"
 BUNDLE_ID="com.pertisk.ptkublet"
 APP_NAME="Pertisk Kube"
 DIST_DIR="$ROOT/store/macos/dist"
@@ -115,8 +118,14 @@ echo "Building backend..."
 MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release -p pertisk-kube-backend --manifest-path "$ROOT/Cargo.toml"
 
 echo "Building app bundle..."
+if [ -z "${KTAIL_BINARY_PATH:-}" ] && [ -x /usr/local/bin/ktail ]; then
+  KTAIL_BINARY_PATH="/usr/local/bin/ktail"
+fi
 (
   cd "$ROOT/frontend"
+  if [ -n "${KTAIL_BINARY_PATH:-}" ]; then
+    export KTAIL_BINARY_PATH
+  fi
   MACOSX_DEPLOYMENT_TARGET=12.0 VITE_APP_VERSION="$VERSION" npm run tauri:build -- --bundles app --config "{\"version\":\"${VERSION}\"}"
 )
 

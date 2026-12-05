@@ -672,10 +672,12 @@ fn candidate_backend_paths(app: &AppHandle, cfg: &SidecarConfig) -> Vec<PathBuf>
             if let Some(dir) = exe.parent() {
                 append_unique_path(paths, dir.join("pertisk-kube-backend"));
                 append_unique_path(paths, dir.join("../Resources/pertisk-kube-backend"));
+                append_unique_path(paths, dir.join("../Resources/sidecars/pertisk-kube-backend"));
             }
         }
         if let Ok(resource_dir) = app.path().resource_dir() {
             append_unique_path(paths, resource_dir.join("pertisk-kube-backend"));
+            append_unique_path(paths, resource_dir.join("sidecars/pertisk-kube-backend"));
             append_unique_path(
                 paths,
                 resource_dir.join("bundle-resources/pertisk-kube-backend"),

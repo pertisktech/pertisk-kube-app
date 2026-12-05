@@ -148,6 +148,67 @@ fn host_shell_path(home: &str) -> String {
     entries.join(":")
 }
 
+struct HostShellSpec {
+    program: String,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+}
+
+fn host_shell_spec() -> HostShellSpec {
+    let home = env::var("HOME").unwrap_or_else(|_| "/home/appuser".to_string());
+    let configured = env::var("SHELL").unwrap_or_default();
+    let program = [configured.as_str(), "/bin/zsh", "/bin/bash", "/bin/sh"]
+        .into_iter()
+        .find(|candidate| !candidate.is_empty() && std::path::Path::new(candidate).is_file())
+        .unwrap_or("/bin/sh")
+        .to_string();
+
+    let mut env_pairs = vec![
+        ("HOME".to_string(), home.clone()),
+        ("SHELL".to_string(), program.clone()),
+        ("PATH".to_string(), host_shell_path(&home)),
+        ("TERM".to_string(), "xterm-256color".to_string()),
+        ("LANG".to_string(), "en_US.UTF-8".to_string()),
+    ];
+    if let Ok(tool_dir) = env::var("PERTISK_TOOL_BIN_DIR") {
+        if !tool_dir.trim().is_empty() {
+            env_pairs.push(("PERTISK_TOOL_BIN_DIR".to_string(), tool_dir));
+        }
+    }
+    if let Ok(bundled_dirs) = env::var("PERTISK_BUNDLED_BIN_DIRS") {
+        if !bundled_dirs.trim().is_empty() {
+            env_pairs.push(("PERTISK_BUNDLED_BIN_DIRS".to_string(), bundled_dirs));
+        }
+    }
+    if let Some(ctx) = active_kube_context() {
+        env_pairs.push(("KUBE_CONTEXT".to_string(), ctx));
+    }
+    if let Some(kubeconfig) = kubeconfig_with_context_override() {
+        env_pairs.push(("KUBECONFIG".to_string(), kubeconfig));
+    } else if let Ok(existing) = env::var("KUBECONFIG") {
+        if !existing.trim().is_empty() {
+            env_pairs.push(("KUBECONFIG".to_string(), existing));
+        }
+    }
+
+    HostShellSpec {
+        program,
+        // Interactive, but not a login shell: /etc/zprofile replaces PATH and would
+        // drop the bundled tool directory that contains ktail.
+        args: vec!["-i".to_string()],
+        env: env_pairs,
+    }
+}
+
+fn apply_host_shell_env(cmd: &mut CommandBuilder, spec: &HostShellSpec) {
+    for arg in &spec.args {
+        cmd.arg(arg);
+    }
+    for (key, value) in &spec.env {
+        cmd.env(key, value);
+    }
+}
+
 fn node_debug_namespace() -> String {
     env::var("NODE_DEBUG_NAMESPACE")
         .ok()
@@ -489,6 +550,107 @@ async fn spawn_kube_exec_shell(
     }
 }
 
+async fn spawn_host_shell(tx: &tokio::sync::mpsc::Sender<String>) -> Option<ShellSession> {
+    let spec = host_shell_spec();
+    info!(shell = %spec.program, "Connecting to host shell");
+
+    if let Some(session) = spawn_host_pty_shell(&spec) {
+        return Some(session);
+    }
+
+    warn!("Host PTY unavailable; opening a piped shell so commands such as ktail can still run");
+    match spawn_host_piped_shell(&spec) {
+        Ok(session) => Some(session),
+        Err(err) => {
+            error!("Failed to spawn host shell: {}", err);
+            let _ = tx
+                .send(format!(
+                    "\r\n\u{1b}[1;31mFailed to spawn host shell: {err}\u{1b}[0m\r\n"
+                ))
+                .await;
+            None
+        }
+    }
+}
+
+fn spawn_host_pty_shell(spec: &HostShellSpec) -> Option<ShellSession> {
+    let pty_system = NativePtySystem::default();
+    let pair = match pty_system.openpty(PtySize {
+        rows: 30,
+        cols: 120,
+        pixel_width: 0,
+        pixel_height: 0,
+    }) {
+        Ok(pair) => pair,
+        Err(err) => {
+            warn!("Failed to create host PTY: {err}");
+            return None;
+        }
+    };
+
+    let mut cmd = CommandBuilder::new(spec.program.clone());
+    apply_host_shell_env(&mut cmd, spec);
+    if let Err(err) = pair.slave.spawn_command(cmd) {
+        warn!("Failed to spawn host shell on PTY: {err}");
+        return None;
+    }
+
+    let reader = match pair.master.try_clone_reader() {
+        Ok(reader) => reader,
+        Err(err) => {
+            warn!("Failed to read host PTY: {err}");
+            return None;
+        }
+    };
+    let writer = match pair.master.take_writer() {
+        Ok(writer) => writer,
+        Err(err) => {
+            warn!("Failed to write host PTY: {err}");
+            return None;
+        }
+    };
+
+    info!("PTY shell process spawned successfully");
+    Some(ShellSession::Pty {
+        master: pair.master,
+        reader,
+        writer,
+    })
+}
+
+fn spawn_host_piped_shell(spec: &HostShellSpec) -> std::io::Result<ShellSession> {
+    let mut cmd = Command::new(&spec.program);
+    cmd.args(&spec.args);
+    for (key, value) in &spec.env {
+        cmd.env(key, value);
+    }
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn()?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| std::io::Error::other("host shell stdin was not piped"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| std::io::Error::other("host shell stdout was not piped"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| std::io::Error::other("host shell stderr was not piped"))?;
+
+    info!("Piped host shell process spawned successfully");
+    Ok(ShellSession::Piped {
+        child,
+        stdin,
+        stdout,
+        stderr,
+    })
+}
+
 async fn spawn_exec_shell(
     query: &ExecQuery,
     state: &AppState,
@@ -500,91 +662,7 @@ async fn spawn_exec_shell(
     );
 
     if query.namespace == "host" && query.pod == "host" {
-        // Special case: connect to host shell with PTY
-        info!("Connecting to host shell with PTY");        
-        let pty_system = NativePtySystem::default();        let pair = match pty_system.openpty(PtySize {
-            rows: 30,
-            cols: 120,
-            pixel_width: 0,
-            pixel_height: 0,
-        }) {
-            Ok(pair) => pair,
-            Err(err) => {
-                error!("Failed to create PTY: {}", err);
-                let _ = tx
-                    .send(format!(
-                        "\r\n\u{1b}[1;31mFailed to create PTY: {}\u{1b}[0m\r\n",
-                        err
-                    ))
-                    .await;
-                return None;
-            }
-        };
-
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/home/appuser".to_string());
-        let shell_bin = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
-        // Preserve inherited PATH and prepend bundled binary directories so packaged
-        // tools (like ktail) are available even when not installed system-wide.
-        let path = host_shell_path(&home);
-        
-        let mut cmd = CommandBuilder::new(shell_bin.clone());
-        cmd.arg("-i");
-        cmd.arg("-l");  // Login shell to read profile/environment
-        cmd.env("HOME", &home);
-        cmd.env("SHELL", &shell_bin);
-        cmd.env("PATH", path);
-        if let Ok(tool_dir) = env::var("PERTISK_TOOL_BIN_DIR") {
-            if !tool_dir.trim().is_empty() {
-                cmd.env("PERTISK_TOOL_BIN_DIR", tool_dir);
-            }
-        }
-        if let Ok(bundled_dirs) = env::var("PERTISK_BUNDLED_BIN_DIRS") {
-            if !bundled_dirs.trim().is_empty() {
-                cmd.env("PERTISK_BUNDLED_BIN_DIRS", bundled_dirs);
-            }
-        }
-        cmd.env("TERM", "xterm-256color");
-        cmd.env("LANG", "en_US.UTF-8");
-
-        // Pass the app-selected Kubernetes context into the shell so that kubectl
-        // commands run by the user target the correct cluster.
-        if let Some(ctx) = active_kube_context() {
-            cmd.env("KUBE_CONTEXT", &ctx);
-        }
-        // Build a KUBECONFIG that has the selected context as current-context and
-        // set it explicitly so it survives even if the login shell re-reads startup
-        // files (as long as those don't forcibly overwrite KUBECONFIG themselves).
-        if let Some(kubeconfig) = kubeconfig_with_context_override() {
-            cmd.env("KUBECONFIG", kubeconfig);
-        } else if let Ok(existing) = env::var("KUBECONFIG") {
-            if !existing.trim().is_empty() {
-                cmd.env("KUBECONFIG", existing);
-            }
-        }
-
-        // Spawn the shell process
-        if let Err(err) = pair.slave.spawn_command(cmd) {
-            error!("Failed to spawn host shell: {}", err);
-            let _ = tx
-                .send(format!(
-                    "\r\n\u{1b}[1;31mFailed to spawn host shell: {}\u{1b}[0m\r\n",
-                    err
-                ))
-                .await;
-            return None;
-        }
-
-        info!("PTY shell process spawned successfully");
-        
-        // Get reader and writer from the master side
-        let reader = pair.master.try_clone_reader().unwrap();
-        let writer = pair.master.take_writer().unwrap();
-        
-        Some(ShellSession::Pty { 
-            master: pair.master,
-            reader, 
-            writer,
-        })
+        return spawn_host_shell(tx).await;
     } else if query.namespace == "node" {
         // Node shell: kubectl debug node/<nodename> with a privileged alpine pod
         info!("Connecting to node shell for node: {}", query.pod);
@@ -905,7 +983,8 @@ async fn handle_exec_socket(socket: WebSocket, query: ExecQuery, state: AppState
                 kube_context = ?active_kube_context(),
                 "Exec shell session failed to start"
             );
-            ws_send_task.abort();
+            drop(tx);
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), ws_send_task).await;
             return;
         }
     };
@@ -978,6 +1057,12 @@ async fn handle_exec_socket(socket: WebSocket, query: ExecQuery, state: AppState
                             // The stty command would be echoed as visible input
                             // Only handle resize in the PTY case below
                             continue;
+                        }
+
+                        // A piped host shell has no tty, so the shell does not echo keystrokes.
+                        if query.namespace == "host" && !text.is_empty() {
+                            let visible = text.replace('\u{7f}', "\u{8} \u{8}").replace('\r', "\r\n");
+                            let _ = tx.send(visible).await;
                         }
 
                         // In piped mode (no PTY), normalize CR to LF so commands execute with

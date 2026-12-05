@@ -15,6 +15,15 @@
 	<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
 	<array>
 		<string>/.kube/</string>
+		<string>/.aws/</string>
+		<string>/.azure/</string>
+		<string>/.talos/</string>
+		<string>/.config/gcloud/</string>
+	</array>
+	<key>com.apple.security.temporary-exception.files.absolute-path.read-only</key>
+	<array>
+		<string>/opt/homebrew/</string>
+		<string>/usr/local/</string>
 	</array>
 	<key>com.apple.application-identifier</key>
 	<string>9925S3WNDX.com.pertisk.ptkublet</string>
