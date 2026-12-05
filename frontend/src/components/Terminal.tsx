@@ -205,6 +205,9 @@ export const Terminal = ({ podName, namespace, containerName, initialCommand, is
     let idlePromptTimer: number | null = null;
 
     const nudgePromptIfIdle = () => {
+      // Host zsh prints its own prompt. An extra newline submits a blank
+      // command and draws the prompt a second time.
+      if (namespace === 'host') return;
       const currentWs = wsRef.current;
       if (currentWs?.readyState === WebSocket.OPEN && !sawShellOutput) {
         currentWs.send('\n');

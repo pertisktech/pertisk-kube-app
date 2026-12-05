@@ -26,6 +26,7 @@
 		<string>/.zlogin</string>
 		<string>/.zlogout</string>
 		<string>/.zsh_history</string>
+		<string>/.zsh_history.LOCK</string>
 		<string>/.zcompdump</string>
 		<string>/.p10k.zsh</string>
 		<string>/.oh-my-zsh/</string>
@@ -39,6 +40,16 @@
 	<array>
 		<string>/opt/homebrew/</string>
 		<string>/usr/local/</string>
+	</array>
+	<key>com.apple.security.temporary-exception.files.absolute-path.read-write</key>
+	<array>
+		<string>/dev/ptmx</string>
+		<string>/dev/ttys*</string>
+	</array>
+	<key>com.apple.security.temporary-exception.sbpl</key>
+	<array>
+		<string>(allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))</string>
+		<string>(allow file-read* file-write* file-ioctl (regex #"^/dev/ttys[0-9]+$"))</string>
 	</array>
 	<key>com.apple.application-identifier</key>
 	<string>__TEAM_ID__.com.pertisk.ptkublet</string>

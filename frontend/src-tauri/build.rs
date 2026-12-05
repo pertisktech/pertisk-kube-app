@@ -66,9 +66,13 @@ fn main() {
         );
     }
 
-    let ktail_env_path = env::var("KTAIL_BINARY_PATH").ok();
+    let ktail_env_path = env::var("KTAIL_BINARY_PATH")
+        .ok()
+        .filter(|path| !path.trim().is_empty());
     let ktail_candidates = [
         ktail_env_path.as_deref().map(Path::new),
+        Some(Path::new("/usr/local/bin/ktail")),
+        Some(Path::new("/opt/homebrew/bin/ktail")),
         Some(Path::new("../../../pertisk-ktail/target/release/ktail")),
         Some(Path::new("../../../pertisk-ktail/target/release/pertisk-ktail")),
         Some(Path::new("../../../ktail/target/release/ktail")),
@@ -81,7 +85,7 @@ fn main() {
     let ktail_src = ktail_candidates
         .into_iter()
         .flatten()
-        .find(|path| path.exists());
+        .find(|path| path.is_file());
     let ktail_dst = bundle_dir.join("ktail");
 
     if let Some(src) = ktail_src {
@@ -91,7 +95,10 @@ fn main() {
             manifest_dir.join(src)
         };
         match copy_file(&src, &ktail_dst) {
-            Ok(()) => println!("cargo::rustc-env=KTAIL_BINARY_COPIED=true"),
+            Ok(()) => {
+                println!("cargo:warning=bundled ktail from {}", src.display());
+                println!("cargo::rustc-env=KTAIL_BINARY_COPIED=true");
+            }
             Err(err) => println!("cargo:warning={err}"),
         }
     } else {

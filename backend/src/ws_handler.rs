@@ -152,6 +152,7 @@ struct HostShellSpec {
     program: String,
     args: Vec<String>,
     env: Vec<(String, String)>,
+    cwd: String,
 }
 
 fn host_shell_program(configured: &str) -> String {
@@ -178,7 +179,16 @@ fn prepare_zsh_dotdir() -> Option<String> {
         (
             ".zshenv",
             "unsetopt HIST_FCNTL_LOCK\n\
-             if [[ -r \"$HOME/.zshenv\" ]]; then\n  source \"$HOME/.zshenv\"\nfi\n",
+             # The sandbox cannot create ~/.zsh_history.LOCK. Keep history in ZDOTDIR.\n\
+             if [[ -n ${ZDOTDIR:-} ]]; then\n\
+               export HISTFILE=\"$ZDOTDIR/.zsh_history\"\n\
+               if [[ -r \"$HOME/.zsh_history\" && ! -s \"$HISTFILE\" ]]; then\n\
+                 cp \"$HOME/.zsh_history\" \"$HISTFILE\" 2>/dev/null || true\n\
+               fi\n\
+             fi\n\
+             if [[ -r \"$HOME/.zshenv\" ]]; then\n  source \"$HOME/.zshenv\"\nfi\n\
+             unsetopt HIST_FCNTL_LOCK\n\
+             [[ -n ${ZDOTDIR:-} ]] && export HISTFILE=\"$ZDOTDIR/.zsh_history\"\n",
         ),
         (
             ".zprofile",
@@ -190,21 +200,32 @@ fn prepare_zsh_dotdir() -> Option<String> {
         ),
         (
             ".zshrc",
-            // No controlling terminal, so `setopt monitor` cannot succeed. Powerlevel10k
-            // treats that as a fatal gitstatus error. ~/.p10k.zsh also clears the flag and
-            // reloads, so set it again and skip the worker that needs job control.
-            "if [[ ! -t 0 || ! -t 1 ]]; then\n\
-               typeset -g POWERLEVEL9K_DISABLE_GITSTATUS=true\n\
-               typeset -g POWERLEVEL9K_INSTANT_PROMPT=off\n\
-             fi\n\
+            // Job control is unavailable in the sandbox, so Powerlevel10k's gitstatus
+            // worker fails. ~/.p10k.zsh clears POWERLEVEL9K_* on reload, so set the
+            // flag again. History must stay in ZDOTDIR: zsh locks ~/.zsh_history by
+            // creating ~/.zsh_history.LOCK, which the sandbox rejects.
+            "typeset -g POWERLEVEL9K_DISABLE_GITSTATUS=true\n\
+             typeset -g POWERLEVEL9K_INSTANT_PROMPT=off\n\
              unsetopt HIST_FCNTL_LOCK\n\
+             [[ -n ${ZDOTDIR:-} ]] && export HISTFILE=\"$ZDOTDIR/.zsh_history\"\n\
              if [[ -r \"$HOME/.zshrc\" ]]; then\n  source \"$HOME/.zshrc\"\nfi\n\
-             if [[ ! -t 0 || ! -t 1 ]]; then\n\
+             typeset -g POWERLEVEL9K_DISABLE_GITSTATUS=true\n\
+             typeset -g POWERLEVEL9K_INSTANT_PROMPT=off\n\
+             function _p9k_worker_start { return 0 }\n\
+             unsetopt HIST_FCNTL_LOCK\n\
+             setopt PROMPT_CR PROMPT_SP\n\
+             PROMPT_EOL_MARK=\n\
+             typeset -g POWERLEVEL9K_DIR_SHOW_WRITABLE=false\n\
+             function pertisk_fix_prompt() {\n\
+               setopt PROMPT_CR PROMPT_SP\n\
+               PROMPT_EOL_MARK=\n\
                typeset -g POWERLEVEL9K_DISABLE_GITSTATUS=true\n\
                typeset -g POWERLEVEL9K_INSTANT_PROMPT=off\n\
-               function _p9k_worker_start { return 0 }\n\
-             fi\n\
-             unsetopt HIST_FCNTL_LOCK\n\
+               typeset -g POWERLEVEL9K_DIR_SHOW_WRITABLE=false\n\
+             }\n\
+             autoload -Uz add-zsh-hook\n\
+             add-zsh-hook precmd pertisk_fix_prompt\n\
+             [[ -n ${ZDOTDIR:-} ]] && export HISTFILE=\"$ZDOTDIR/.zsh_history\"\n\
              if [[ -n \"$PERTISK_TOOL_BIN_DIR\" ]]; then\n\
                case \":$PATH:\" in\n\
                  *:$PERTISK_TOOL_BIN_DIR:*) ;;\n\
@@ -238,6 +259,7 @@ fn host_shell_spec() -> HostShellSpec {
     if is_zsh {
         if let Some(dotdir) = prepare_zsh_dotdir() {
             env_pairs.push(("ZDOTDIR".to_string(), dotdir));
+            env_pairs.push(("SHELL_SESSIONS_DISABLE".to_string(), "1".to_string()));
         }
     }
     if let Ok(tool_dir) = env::var("PERTISK_TOOL_BIN_DIR") {
@@ -262,7 +284,7 @@ fn host_shell_spec() -> HostShellSpec {
     }
 
     let args = if is_zsh {
-        vec!["-i".to_string(), "-l".to_string()]
+        vec!["-i".to_string(), "-l".to_string(), "-o".to_string(), "NO_HIST_FCNTL_LOCK".to_string()]
     } else {
         vec!["-i".to_string()]
     };
@@ -270,6 +292,7 @@ fn host_shell_spec() -> HostShellSpec {
         program,
         args,
         env: env_pairs,
+        cwd: home,
     }
 }
 
@@ -662,6 +685,7 @@ fn spawn_host_pty_shell(spec: &HostShellSpec) -> Option<ShellSession> {
     };
 
     let mut cmd = CommandBuilder::new(spec.program.clone());
+    cmd.cwd(&spec.cwd);
     apply_host_shell_env(&mut cmd, spec);
     if let Err(err) = pair.slave.spawn_command(cmd) {
         warn!("Failed to spawn host shell on PTY: {err}");
@@ -693,6 +717,7 @@ fn spawn_host_pty_shell(spec: &HostShellSpec) -> Option<ShellSession> {
 
 fn spawn_host_piped_shell(spec: &HostShellSpec) -> std::io::Result<ShellSession> {
     let mut cmd = Command::new(&spec.program);
+    cmd.current_dir(&spec.cwd);
     cmd.args(&spec.args);
     for (key, value) in &spec.env {
         cmd.env(key, value);
