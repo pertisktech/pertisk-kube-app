@@ -16,16 +16,19 @@ use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::time::{timeout, Duration};
-use tracing::warn;
+use tracing::{info, warn};
 
 /// Unix timestamp (secs) until which metrics probes are skipped. 0 = allowed.
 static METRICS_API_VERSION: Mutex<Option<String>> = Mutex::new(None);
 static POD_METRICS_RETRY_AFTER: AtomicU64 = AtomicU64::new(0);
 static NODE_METRICS_RETRY_AFTER: AtomicU64 = AtomicU64::new(0);
 static NODE_DISK_METRICS_RETRY_AFTER: AtomicU64 = AtomicU64::new(0);
+static METRICS_API_RETRY_AFTER: AtomicU64 = AtomicU64::new(0);
+static NODE_DISK_FAIL_UNTIL: LazyLock<Mutex<HashMap<String, u64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 const METRICS_RETRY_COOLDOWN_SECS: u64 = 30;
 /// RBAC denials rarely change without a context/credential switch — avoid log spam.
 const METRICS_FORBIDDEN_COOLDOWN_SECS: u64 = 600;
@@ -77,27 +80,10 @@ fn is_api_forbidden(err: &kube::Error) -> bool {
     }
 }
 
-fn is_metrics_api_unavailable(err: &kube::Error) -> bool {
+pub(crate) fn is_metrics_api_unavailable(err: &kube::Error) -> bool {
     match err {
-        kube::Error::Api(api_err) => api_err.code == 404 || api_err.code == 403,
+        kube::Error::Api(api_err) => matches!(api_err.code, 403 | 404 | 503),
         _ => {
-            let normalized = err.to_string().to_lowercase();
-            normalized.contains("404 page not found")
-                || normalized.contains("status code 404")
-                || normalized.contains("status code: 404")
-                || normalized.contains("status code 403")
-                || normalized.contains("status code: 403")
-                || normalized.contains("forbidden")
-        }
-    }
-}
-
-fn is_kubelet_stats_proxy_unavailable(err: &kube::Error) -> bool {
-    match err {
-        kube::Error::Api(api_err) => api_err.code == 403 || api_err.code == 404 || api_err.code == 503,
-        _ => {
-            // Some clusters/proxies return plain-text 404 responses ("404 page not found")
-            // that kube-rs cannot parse into an API error payload.
             let normalized = err.to_string().to_lowercase();
             normalized.contains("404 page not found")
                 || normalized.contains("status code 404")
@@ -107,7 +93,58 @@ fn is_kubelet_stats_proxy_unavailable(err: &kube::Error) -> bool {
                 || normalized.contains("status code 503")
                 || normalized.contains("status code: 503")
                 || normalized.contains("service unavailable")
+                || normalized.contains("forbidden")
         }
+    }
+}
+
+fn is_kubelet_stats_proxy_unavailable(err: &kube::Error) -> bool {
+    match err {
+        kube::Error::Api(api_err) => {
+            matches!(api_err.code, 403 | 404 | 500 | 503)
+                || api_err.message.to_lowercase().contains("filesystem info")
+                || api_err.message.to_lowercase().contains("failed to list pod stats")
+        }
+        _ => {
+            // Some clusters/proxies return plain-text bodies that kube-rs cannot
+            // parse into an API error payload.
+            let normalized = err.to_string().to_lowercase();
+            normalized.contains("404 page not found")
+                || normalized.contains("status code 404")
+                || normalized.contains("status code: 404")
+                || normalized.contains("status code 403")
+                || normalized.contains("status code: 403")
+                || normalized.contains("status code 500")
+                || normalized.contains("status code: 500")
+                || normalized.contains("status code 503")
+                || normalized.contains("status code: 503")
+                || normalized.contains("service unavailable")
+                || normalized.contains("filesystem info")
+                || normalized.contains("failed to list pod stats")
+        }
+    }
+}
+
+fn node_disk_probe_allowed(name: &str) -> bool {
+    let now = now_unix_secs();
+    NODE_DISK_FAIL_UNTIL
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(name).copied())
+        .map(|until| until <= now)
+        .unwrap_or(true)
+}
+
+fn note_node_disk_failure(name: &str) {
+    let until = now_unix_secs().saturating_add(METRICS_RETRY_COOLDOWN_SECS);
+    if let Ok(mut guard) = NODE_DISK_FAIL_UNTIL.lock() {
+        guard.insert(name.to_string(), until);
+    }
+}
+
+fn note_node_disk_success(name: &str) {
+    if let Ok(mut guard) = NODE_DISK_FAIL_UNTIL.lock() {
+        guard.remove(name);
     }
 }
 
@@ -433,7 +470,18 @@ fn placeholder_status_for_context(_context_name: Option<&str>) -> KubeClientStat
     }
 }
 
+fn log_kube_api_protocol(cfg: &Config) {
+    // kube-rs speaks HTTP/2. Keep `protocol` so a later HTTP/3 client
+    // (k5s `--http3-api`) can log `h3` on the same line.
+    info!(
+        server = %cfg.cluster_url,
+        protocol = "h2",
+        "kubernetes api client"
+    );
+}
+
 async fn try_build_client_from_config(cfg: Config) -> Result<Client, String> {
+    log_kube_api_protocol(&cfg);
     tokio::task::spawn_blocking(move || Client::try_from(cfg).map_err(|e| e.to_string()))
         .await
         .map_err(|e| format!("client build task failed: {e}"))?
@@ -649,6 +697,7 @@ async fn build_placeholder_client(context_name: Option<&str>) -> anyhow::Result<
         .parse::<Uri>()
         .expect("hardcoded valid URI");
     let cfg = Config::new(uri);
+    log_kube_api_protocol(&cfg);
     let client = Client::try_from(cfg)
         .map_err(|e| anyhow::anyhow!("Fallback placeholder client creation failed: {}", e))?;
     warn!(
@@ -821,11 +870,32 @@ fn metrics_api(client: Client, kind: &str, version: &str) -> Api<DynamicObject> 
 
 /// List PodMetrics or NodeMetrics on the metrics API version this cluster serves.
 pub async fn list_metric_objects(client: Client, kind: &str) -> Result<Vec<DynamicObject>, kube::Error> {
-    let version = metrics_api_version(&client).await?;
-    match metrics_api(client, kind, &version).list(&ListParams::default()).await {
-        Ok(list) => Ok(list.items),
+    if !metrics_probe_allowed(&METRICS_API_RETRY_AFTER) {
+        return Err(kube::Error::Api(kube::error::ErrorResponse {
+            status: "Failure".to_string(),
+            message: "metrics.k8s.io is in cooldown after service unavailable".to_string(),
+            reason: "ServiceUnavailable".to_string(),
+            code: 503,
+        }));
+    }
+
+    let version = match metrics_api_version(&client).await {
+        Ok(version) => version,
         Err(err) if is_metrics_api_unavailable(&err) => {
             clear_metrics_api_version();
+            disable_metrics_temporarily(&METRICS_API_RETRY_AFTER, "metrics api", &err);
+            return Err(err);
+        }
+        Err(err) => return Err(err),
+    };
+    match metrics_api(client, kind, &version).list(&ListParams::default()).await {
+        Ok(list) => {
+            clear_metrics_disable(&METRICS_API_RETRY_AFTER);
+            Ok(list.items)
+        }
+        Err(err) if is_metrics_api_unavailable(&err) => {
+            clear_metrics_api_version();
+            disable_metrics_temporarily(&METRICS_API_RETRY_AFTER, "metrics api", &err);
             Err(err)
         }
         Err(err) => Err(err),
@@ -1018,7 +1088,7 @@ pub async fn fetch_node_disk_metrics(
         )))
     };
 
-    let results = join_all(node_names.iter().cloned().map(|name| {
+    let results = join_all(node_names.iter().filter(|name| node_disk_probe_allowed(name)).cloned().map(|name| {
         let client = client.clone();
         async move { (name.clone(), fetch_summary(client, name).await) }
     }))
@@ -1029,18 +1099,21 @@ pub async fn fetch_node_disk_metrics(
     let mut saw_unavailable = false;
     let mut saw_success = false;
 
-    for (_name, result) in results {
+    for (name, result) in results {
         match result {
             Ok(Some(item)) => {
                 saw_success = true;
+                note_node_disk_success(&name);
                 responses.insert(item.0, item.1);
             }
             Ok(None) => {}
             Err(err) if is_api_forbidden(&err) => {
+                note_node_disk_failure(&name);
                 saw_forbidden = true;
                 saw_unavailable = true;
             }
             Err(err) if is_kubelet_stats_proxy_unavailable(&err) => {
+                note_node_disk_failure(&name);
                 saw_unavailable = true;
             }
             Err(_) => {}

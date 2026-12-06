@@ -84,8 +84,7 @@ impl AppState {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info,kube_client::client::builder=off"));
+    let env_filter = backend_log_filter();
     tracing_subscriber::fmt()
         .json()
         .with_current_span(true)
@@ -504,6 +503,19 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn backend_log_filter() -> EnvFilter {
+    // The desktop sidecar sets RUST_LOG=info, which would otherwise drop the
+    // default kube-rs suppression. Those targets log every non-JSON error body
+    // (metrics 503, kubelet stats 500) before the app can back off.
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    ["kube_client::client=off", "kube_client::client::builder=off"]
+        .into_iter()
+        .fold(filter, |filter, directive| match directive.parse() {
+            Ok(parsed) => filter.add_directive(parsed),
+            Err(_) => filter,
+        })
+}
+
 async fn log_slow_requests(
     State(threshold_ms): State<u64>,
     req: Request,
@@ -511,12 +523,14 @@ async fn log_slow_requests(
 ) -> axum::response::Response {
     let method = req.method().clone();
     let path = req.uri().path().to_string();
+    let protocol = http_protocol(req.version());
     let started = Instant::now();
     let response = next.run(req).await;
     let elapsed_ms = started.elapsed().as_millis();
 
     if elapsed_ms >= threshold_ms as u128 {
         warn!(
+            protocol,
             method = %method,
             path = %path,
             status = response.status().as_u16(),
@@ -526,6 +540,17 @@ async fn log_slow_requests(
     }
 
     response
+}
+
+fn http_protocol(version: axum::http::Version) -> &'static str {
+    match version {
+        axum::http::Version::HTTP_09 => "http/0.9",
+        axum::http::Version::HTTP_10 => "http/1.0",
+        axum::http::Version::HTTP_11 => "http/1.1",
+        axum::http::Version::HTTP_2 => "h2",
+        axum::http::Version::HTTP_3 => "h3",
+        _ => "http",
+    }
 }
 
 async fn health() -> impl IntoResponse {

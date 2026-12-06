@@ -3752,7 +3752,9 @@ pub async fn get_dashboard_summary(State(state): State<AppState>) -> impl IntoRe
             match tokio::time::timeout(timeout, list_metric_objects(client.clone(), "NodeMetrics")).await {
                 Ok(Ok(_)) => current_metrics_api_version().map(|version| format!("metrics.k8s.io/{version}")),
                 Ok(Err(err)) => {
-                    warn!(error = %err, "Metrics API probe failed for dashboard summary");
+                    if !crate::utils::is_metrics_api_unavailable(&err) {
+                        warn!(error = %err, "Metrics API probe failed for dashboard summary");
+                    }
                     cached_summary.as_ref().and_then(|s| s.metrics_api_version.clone())
                 }
                 Err(_) => {
