@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { getAuthToken } from '../utils/auth';
 import { isFetchConnectionError } from './useRealtimeResources';
 import { getDesktopWebSocketBase, isDesktopRuntime } from '../utils/desktopBridge';
+import { collectAddresses } from '../components/AddressList';
 
 export type ResourceType = 'pods' | 'deployments' | 'services' | 'nodes';
 
@@ -66,8 +67,8 @@ const normalizeWatchAction = (action: unknown): 'ADDED' | 'MODIFIED' | 'DELETED'
 // Transform raw Kubernetes pod to frontend Pod type
 const transformPod = (rawPod: any): any => {
   const metadata = rawPod.metadata || {};
-  const status = rawPod.status || {};
-  const spec = rawPod.spec || {};
+  const status = rawPod.status || rawPod.data?.status || {};
+  const spec = rawPod.spec || rawPod.data?.spec || {};
 
   const formatProbe = (probe: any): string => {
     if (!probe) return '-';
@@ -391,7 +392,10 @@ const transformPod = (rawPod: any): any => {
     };
   });
 
-  const podIps = (status.podIPs || []).map((item: any) => item?.ip).filter(Boolean);
+  const podIps = collectAddresses(
+    (status.podIPs || status.pod_ips || []).map((item: any) => (typeof item === 'string' ? item : item?.ip)),
+    status.podIP || status.pod_ip,
+  );
   const conditions = (status.conditions || []).map((condition: any) => ({
     type: condition?.type || '-',
     status: condition?.status || '-',
@@ -583,6 +587,9 @@ export const useRealtimePods = <T>(options: UseRealtimePodsOptions = {}) => {
             restarts: keepField(apiItem.restarts, item.restarts),
             node: keepField(apiItem.node, item.node),
             pod_ip: keepField(apiItem.pod_ip, item.pod_ip),
+            pod_ips: (item.pod_ips?.length || 0) >= (apiItem.pod_ips?.length || 0)
+              ? item.pod_ips
+              : apiItem.pod_ips,
             age: keepField(apiItem.age, item.age),
             labels: keepField(apiItem.labels, item.labels),
             annotations: keepField(apiItem.annotations, item.annotations),

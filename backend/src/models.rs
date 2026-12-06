@@ -71,6 +71,8 @@ pub struct PodItem {
     pub age: String,
     pub node: Option<String>,
     pub pod_ip: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pod_ips: Vec<String>,
     pub cpu: String,
     pub memory: String,
     pub cpu_capacity: Option<String>,
@@ -391,6 +393,12 @@ pub struct ServiceItem {
     pub namespace: String,
     pub service_type: String,
     pub cluster_ip: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cluster_ips: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ip_families: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ip_family_policy: Option<String>,
     pub external_ip: String,
     pub ports: String,
     pub age: String,

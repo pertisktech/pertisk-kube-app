@@ -520,6 +520,9 @@ export interface Service {
   namespace: string;
   service_type: string;
   cluster_ip: string;
+  cluster_ips?: string[];
+  ip_families?: string[];
+  ip_family_policy?: string;
   external_ip: string;
   ports: string;
   age: string;

@@ -842,10 +842,19 @@ function transformNode(raw: any): K8sNode {
 
 function transformService(raw: any): Service {
   const metadata = raw.metadata || {};
-  const spec = raw.spec || {};
-  const status = raw.status || {};
+  const spec = raw.spec || raw.data?.spec || {};
+  const status = raw.status || raw.data?.status || {};
   const serviceType = spec.type_ ?? spec.type ?? 'ClusterIP';
-  const clusterIp = spec.clusterIP ?? spec.cluster_ip ?? '-';
+  const clusterIps = (spec.clusterIPs || spec.cluster_ips || raw.clusterIPs || raw.cluster_ips || [])
+    .map((ip: unknown) => String(ip || '').trim())
+    .filter((ip: string) => ip.length > 0);
+  const primaryClusterIp = spec.clusterIP ?? spec.cluster_ip ?? raw.cluster_ip ?? raw.clusterIP ?? clusterIps[0] ?? '-';
+  const clusterIp = primaryClusterIp || '-';
+  if (clusterIp !== '-' && !clusterIps.includes(clusterIp)) clusterIps.unshift(clusterIp);
+  const ipFamilies = (spec.ipFamilies || spec.ip_families || raw.ipFamilies || raw.ip_families || [])
+    .map((family: unknown) => String(family || '').trim())
+    .filter(Boolean);
+  const ipFamilyPolicy = spec.ipFamilyPolicy || spec.ip_family_policy || raw.ip_family_policy || raw.ipFamilyPolicy || undefined;
   const externalIps = spec.externalIPs || spec.external_ips || [];
   const lbIngress = status.loadBalancer?.ingress || [];
   const externalValues = [
@@ -864,6 +873,9 @@ function transformService(raw: any): Service {
     namespace: metadata.namespace || 'default',
     service_type: serviceType,
     cluster_ip: clusterIp,
+    cluster_ips: clusterIps.length ? clusterIps : undefined,
+    ip_families: ipFamilies.length ? ipFamilies : undefined,
+    ip_family_policy: ipFamilyPolicy,
     external_ip: externalIp,
     ports: ports || '-',
     age,

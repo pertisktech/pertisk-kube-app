@@ -5,6 +5,7 @@ import { useRealtimeServices } from '../hooks/useRealtimeResources';
 import { deleteService } from '../hooks/useKubernetes';
 import { useNamespace } from '../context/NamespaceContext';
 import { DataTable, ServiceDetailPanel, ConfirmDialog } from '../components';
+import { AddressList, collectAddresses } from '../components/AddressList';
 import { StatusBadge } from '../components/StatusBadge';
 import type { Service } from '../types';
 import { getAuthToken } from '../utils/auth';
@@ -107,16 +108,25 @@ export const ServicesPage = () => {
       sortKey: 'status',
     },
     { header: 'Type', accessor: 'service_type' as const, width: '10%', sortable: true, sortKey: 'service_type' },
-    { header: 'Cluster IP', accessor: 'cluster_ip' as const, width: '14%', sortable: true, sortKey: 'cluster_ip' },
+    {
+      header: 'Cluster IP',
+      accessor: (row: Service) => (
+        <AddressList ipv4Only addresses={collectAddresses(row.cluster_ips, row.cluster_ip)} />
+      ),
+      width: '16%',
+      minWidth: '10rem',
+      wrap: true,
+      sortable: true,
+      sortKey: 'cluster_ip',
+    },
     {
       header: 'External IP',
       accessor: (row: Service) => {
         const value = getServiceExternalIpDisplay(row);
-        return (
-          <span className={value === 'Pending allocation' ? 'text-dashboard-warning font-medium' : 'text-text'}>
-            {value}
-          </span>
-        );
+        if (value === 'Pending allocation') {
+          return <span className="text-dashboard-warning font-medium">{value}</span>;
+        }
+        return <AddressList ipv4Only addresses={value} />;
       },
       width: '16%',
       sortable: true,

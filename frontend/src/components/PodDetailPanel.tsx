@@ -4,6 +4,7 @@ import { X, Pencil, Terminal, ScrollText, Trash2, Cable, Eye, EyeOff, Upload } f
 import { StatusBadge } from './StatusBadge';
 import type { Pod } from '../types';
 import { timeAgo, formatCpuRange, formatCpuCores, parseCpuToCores } from '../utils';
+import { AddressList, collectAddresses } from './AddressList';
 import { ResizablePanel } from './ResizablePanel';
 import { PanelActionButton, PanelCloseButton } from './ResourceDetailPanelLayout';
 import { DrawerItem, DrawerTitle, DrawerLabelsAnnotations, DrawerParamToggler } from './drawer';
@@ -155,11 +156,7 @@ export const PodDetailPanel = ({ pod, onClose, onOpenYamlEditor, onOpenShell, on
           {pod.node && <DrawerItem name="Node">{pod.node}</DrawerItem>}
           {(podIps.length > 0 || pod.pod_ip) && (
             <DrawerItem name="Pod IPs" labelsOnly>
-              <div className="flex flex-wrap gap-1.5">
-                {(podIps.length ? podIps : [pod.pod_ip!].filter(Boolean)).map((ip) => (
-                  <span key={ip} className="inline-flex px-2 py-0.5 rounded text-xs border border-border" style={{ backgroundColor: 'var(--color-hover)', color: 'var(--color-text)' }}>{ip}</span>
-                ))}
-              </div>
+              <AddressList labeled addresses={collectAddresses(podIps, pod.pod_ip)} />
             </DrawerItem>
           )}
           <DrawerItem name="Service Account">{pod.service_account || '-'}</DrawerItem>

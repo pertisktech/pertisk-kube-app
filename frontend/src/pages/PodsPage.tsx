@@ -5,6 +5,7 @@ import { useRealtimePods } from '../hooks/useRealtimePods';
 import { useRealtimeEvents } from '../hooks/useRealtimeResources';
 import { useNamespace } from '../context/NamespaceContext';
 import { DataTable } from '../components/DataTable';
+import { AddressList, collectAddresses } from '../components/AddressList';
 import { PodDetailPanel } from '../components/PodDetailPanel';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StatusBadge } from '../components/StatusBadge';
@@ -25,6 +26,7 @@ type PodSortKey =
   | 'name'
   | 'namespace'
   | 'node'
+  | 'pod_ip'
   | 'status'
   | 'ready'
   | 'restarts'
@@ -490,6 +492,15 @@ export const PodsPage = () => {
       sortKey: 'node',
     },
     {
+      header: 'Pod IP',
+      accessor: (row: Pod) => (
+        <AddressList ipv4Only addresses={collectAddresses(row.pod_ips, row.pod_ip)} />
+      ),
+      width: '12%',
+      sortable: true,
+      sortKey: 'pod_ip',
+    },
+    {
       header: 'Controlled By',
       accessor: (row: Pod) => (
         <span className="whitespace-nowrap">{row.controlled_by || '-'}</span>
@@ -540,6 +551,7 @@ export const PodsPage = () => {
       if (sortState.key === 'name') return first.name.localeCompare(second.name) * factor;
       if (sortState.key === 'namespace') return first.namespace.localeCompare(second.namespace) * factor;
       if (sortState.key === 'node') return (first.node || '').localeCompare(second.node || '') * factor;
+      if (sortState.key === 'pod_ip') return (first.pod_ip || '').localeCompare(second.pod_ip || '') * factor;
       if (sortState.key === 'status') return firstStatus.localeCompare(secondStatus) * factor;
       if (sortState.key === 'ready') return (first.ready || '').localeCompare(second.ready || '') * factor;
       if (sortState.key === 'restarts') return ((first.restarts ?? 0) - (second.restarts ?? 0)) * factor;

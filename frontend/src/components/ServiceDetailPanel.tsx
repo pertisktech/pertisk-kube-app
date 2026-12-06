@@ -8,6 +8,7 @@ import { ResourceDetailPanelLayout, PanelActionButton } from './ResourceDetailPa
 import { DrawerItem, DrawerTitle, DrawerLabelsAnnotations } from './drawer';
 import { createPortForward, usePortForwards } from '../hooks/useKubernetes';
 import { getServiceExternalIpDisplay, getServiceStatus, getServiceStatusReason } from '../utils/serviceStatus';
+import { AddressList, collectAddresses } from './AddressList';
 
 // Parse "80/TCP, 443/TCP" -> [80, 443]
 function parsePortsString(portsStr: string | undefined): number[] {
@@ -72,14 +73,28 @@ export const ServiceDetailPanel = ({ service, onClose, onOpenYamlEditor, onDelet
       <DrawerItem name="Name">{service.name}</DrawerItem>
       <DrawerItem name="Namespace">{service.namespace}</DrawerItem>
       <DrawerItem name="Type">{service.service_type ?? '-'}</DrawerItem>
-      <DrawerItem name="Cluster IP">{service.cluster_ip ?? '-'}</DrawerItem>
+      <DrawerItem name="Cluster IP" labelsOnly>
+        <AddressList labeled addresses={collectAddresses(service.cluster_ips, service.cluster_ip)} />
+      </DrawerItem>
+      {service.ip_family_policy ? (
+        <DrawerItem name="IP family policy">{service.ip_family_policy}</DrawerItem>
+      ) : null}
+      {service.ip_families && service.ip_families.length > 0 ? (
+        <DrawerItem name="IP families">{service.ip_families.join(', ')}</DrawerItem>
+      ) : null}
       <DrawerItem name="Status">
         <div className="flex items-center gap-2">
           <StatusBadge status={serviceStatus} />
           <span className="text-text-secondary">{serviceStatusReason}</span>
         </div>
       </DrawerItem>
-      <DrawerItem name="External IP">{getServiceExternalIpDisplay(service)}</DrawerItem>
+      <DrawerItem name="External IP" labelsOnly>
+        {getServiceExternalIpDisplay(service) === 'Pending allocation' ? (
+          <span className="text-dashboard-warning font-medium">Pending allocation</span>
+        ) : (
+          <AddressList labeled addresses={getServiceExternalIpDisplay(service)} />
+        )}
+      </DrawerItem>
       <DrawerItem name="Ports">{service.ports ?? '-'}</DrawerItem>
       <DrawerItem name="Age">{timeAgo(service.age)}</DrawerItem>
 

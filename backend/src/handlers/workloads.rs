@@ -449,6 +449,21 @@ pub async fn list_pods(State(state): State<AppState>) -> impl IntoResponse {
                             (status, None, "0/0".to_string(), 0, None)
                         });
 
+                    let mut pod_ips = pod
+                        .status
+                        .as_ref()
+                        .and_then(|status| status.pod_ips.clone())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|entry| entry.ip)
+                        .filter(|ip| !ip.is_empty())
+                        .collect::<Vec<_>>();
+                    if pod_ips.is_empty() {
+                        if let Some(ip) = pod_ip.clone().filter(|ip| !ip.is_empty()) {
+                            pod_ips.push(ip);
+                        }
+                    }
+
                     let node = pod.spec.as_ref().and_then(|spec| spec.node_name.clone());
                     let qos = pod
                         .status
@@ -479,6 +494,7 @@ pub async fn list_pods(State(state): State<AppState>) -> impl IntoResponse {
                         age: creation_timestamp,
                         node,
                         pod_ip,
+                        pod_ips,
                         cpu,
                         memory,
                         cpu_capacity,

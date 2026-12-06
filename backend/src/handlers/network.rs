@@ -356,9 +356,20 @@ pub async fn list_services(State(state): State<AppState>) -> impl IntoResponse {
                         .and_then(|s| s.type_.clone())
                         .unwrap_or_else(|| "ClusterIP".into());
 
-                    let cluster_ip = spec
-                        .and_then(|s| s.cluster_ip.clone())
-                        .unwrap_or_else(|| "-".into());
+                    let mut cluster_ips = spec
+                        .and_then(|s| s.cluster_ips.clone())
+                        .unwrap_or_default();
+                    cluster_ips.retain(|ip| !ip.is_empty());
+                    if cluster_ips.is_empty() {
+                        if let Some(ip) = spec.and_then(|s| s.cluster_ip.clone()).filter(|ip| !ip.is_empty()) {
+                            cluster_ips.push(ip);
+                        }
+                    }
+                    let cluster_ip = cluster_ips.first().cloned().unwrap_or_else(|| "-".into());
+                    let ip_families = spec
+                        .and_then(|s| s.ip_families.clone())
+                        .unwrap_or_default();
+                    let ip_family_policy = spec.and_then(|s| s.ip_family_policy.clone());
 
                     let mut external_values: Vec<String> = spec
                         .and_then(|s| s.external_ips.clone())
@@ -427,6 +438,9 @@ pub async fn list_services(State(state): State<AppState>) -> impl IntoResponse {
                         namespace,
                         service_type,
                         cluster_ip,
+                        cluster_ips,
+                        ip_families,
+                        ip_family_policy,
                         external_ip,
                         ports,
                         age,
