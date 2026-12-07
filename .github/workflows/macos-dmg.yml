@@ -12,9 +12,9 @@ permissions:
 jobs:
   build-dmg:
     name: Build ${{ matrix.arch }} DMG
-    # macos-13 Intel runners are deprecated and often never get assigned.
+    # GitHub retired macos-14 on 2026-11-02 (macos-14-arm64-us-default).
     # Both arches build on Apple Silicon; Intel is cross-compiled.
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       CARGO_TERM_COLOR: always
     strategy:
@@ -52,7 +52,7 @@ jobs:
           workspaces: |
             . -> target
             frontend/src-tauri -> frontend/src-tauri/target
-          key: ${{ matrix.arch }}
+          key: macos-15-${{ matrix.arch }}
 
       - name: Resolve app version from tag
         shell: bash
