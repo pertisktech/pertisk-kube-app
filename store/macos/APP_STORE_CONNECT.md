@@ -102,6 +102,8 @@ To review it, install a local cluster (minikube, kind, or Docker Desktop Kuberne
 
 The app requests Local Network access so it can reach API servers on a LAN (10.x / 192.168.x). It does not browse Bonjour services for discovery; that prompt is only for cluster endpoints.
 
+com.apple.security.network.server is required. Pertisk Kube is not a public web or file server. The sandboxed app launches a bundled sidecar that accepts connections from this Mac: an HTTP and WebSocket API for the dashboard, live logs, and the host shell, plus local port-forwards that publish a Kubernetes Service on a local port. Outbound calls to the user's Kubernetes API use com.apple.security.network.client. The listener exists only so the app UI on this Mac can reach that sidecar.
+
 No demo login is required.
 ```
 
