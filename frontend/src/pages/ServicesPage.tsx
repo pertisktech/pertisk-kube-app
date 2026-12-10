@@ -126,9 +126,16 @@ export const ServicesPage = () => {
         if (value === 'Pending allocation') {
           return <span className="text-dashboard-warning font-medium">{value}</span>;
         }
-        return <AddressList ipv4Only addresses={value} />;
+        return (
+          <AddressList
+            ipv4Only={row.service_type !== 'LoadBalancer'}
+            addresses={value}
+          />
+        );
       },
       width: '16%',
+      minWidth: '11rem',
+      wrap: true,
       sortable: true,
       sortKey: 'external_ip',
     },
