@@ -33,6 +33,7 @@ mod ws_handler;
 
 pub mod auth;
 pub mod handlers;
+pub mod http3_client;
 pub mod models;
 pub mod utils;
 

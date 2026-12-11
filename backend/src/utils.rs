@@ -481,6 +481,9 @@ fn log_kube_api_protocol(cfg: &Config) {
 }
 
 async fn try_build_client_from_config(cfg: Config) -> Result<Client, String> {
+    if let Ok(h3_client) = crate::http3_client::try_build_h3_client(&cfg).await {
+        return Ok(h3_client);
+    }
     log_kube_api_protocol(&cfg);
     tokio::task::spawn_blocking(move || Client::try_from(cfg).map_err(|e| e.to_string()))
         .await

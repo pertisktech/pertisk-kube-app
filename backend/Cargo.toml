@@ -33,6 +33,15 @@ uuid = { version = "1", features = ["v4"] }
 futures-util = "0.3"
 portable-pty = "0.8"
 x509-parser = "0.16"
+quinn = "0.11"
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+bytes = "1"
+http-body = "1"
+http-body-util = "0.1"
+secrecy = "0.8"
 s3 = { package = "rust-s3", version = "0.34", default-features = false, features = ["tokio-rustls-tls"] }
 
 [build-dependencies]
