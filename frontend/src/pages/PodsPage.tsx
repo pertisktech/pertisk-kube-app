@@ -72,66 +72,6 @@ const formatPodMemoryGb = (value?: string | null): string => {
   return `${gb >= 10 ? gb.toFixed(1) : gb.toFixed(2)} GB`;
 };
 
-const toPercent = (value?: number) => {
-  if (value == null || Number.isNaN(value)) return 0;
-  return Math.max(0, Math.min(100, value));
-};
-
-const usageBarWidth = (percent: number) => {
-  if (percent <= 0) return 0;
-  return Math.max(percent, 6);
-};
-
-const cpuCoresOf = (pod: Pod): number => {
-  if (pod.cpu == null || pod.cpu === '' || pod.cpu === '-') return 0;
-  const cores = parseCpuToCores(String(pod.cpu));
-  return Number.isFinite(cores) && cores > 0 ? cores : 0;
-};
-
-const memoryGbOf = (pod: Pod): number => {
-  if (!pod.memory || pod.memory === '-') return 0;
-  const gb = parseK8sMemoryToGB(pod.memory);
-  return Number.isFinite(gb) && gb > 0 ? gb : 0;
-};
-
-const PodResourceCell = ({
-  label,
-  percent,
-  relative,
-  barClass,
-}: {
-  label: string;
-  percent?: number;
-  relative?: number;
-  barClass: string;
-}) => {
-  const hasLimit = percent != null && !Number.isNaN(percent);
-  const usage = hasLimit ? toPercent(percent) : toPercent(relative);
-  const showBar = label !== '-' && usage > 0;
-  const title = hasLimit
-    ? `${label} · ${Math.round(usage)}% of request or limit`
-    : label;
-  return (
-    <div className="flex flex-col gap-1 min-w-[4.5rem] w-full">
-      <span className="text-xs text-text-secondary whitespace-nowrap" title={title}>
-        {label}
-        {hasLimit ? <span className="ml-1 font-medium text-text">{Math.round(usage)}%</span> : null}
-      </span>
-      {showBar ? (
-        <div
-          className="h-1.5 w-full max-w-24 rounded-full bg-hover overflow-hidden"
-          title={hasLimit ? `${Math.round(usage)}% of request or limit` : 'Relative to the busiest pod in this list'}
-        >
-          <div
-            className={`h-full rounded-full ${barClass}`}
-            style={{ width: `${usageBarWidth(usage)}%` }}
-          />
-        </div>
-      ) : null}
-    </div>
-  );
-};
-
 const getPodEventSortTimestamp = (event: { last_timestamp?: string; first_timestamp?: string }): number => {
   const ts = Date.parse(event.last_timestamp || event.first_timestamp || '');
   return Number.isNaN(ts) ? 0 : ts;
@@ -364,16 +304,6 @@ export const PodsPage = () => {
     }
   }, [data, selectedPod]);
 
-  const resourcePeaks = useMemo(() => {
-    let maxCpu = 0;
-    let maxMemory = 0;
-    for (const pod of data || []) {
-      maxCpu = Math.max(maxCpu, cpuCoresOf(pod));
-      maxMemory = Math.max(maxMemory, memoryGbOf(pod));
-    }
-    return { maxCpu, maxMemory };
-  }, [data]);
-
   const columns = [
     {
       header: 'Name',
@@ -449,38 +379,15 @@ export const PodsPage = () => {
     },
     {
       header: 'CPU (cores)',
-      accessor: (row: Pod) => {
-        const cores = cpuCoresOf(row);
-        const label = cores > 0 ? formatCpuCores(cores) : '-';
-        const relative = resourcePeaks.maxCpu > 0 ? (cores / resourcePeaks.maxCpu) * 100 : 0;
-        return (
-          <PodResourceCell
-            label={label}
-            percent={row.cpu_usage_percent}
-            relative={relative}
-            barClass="bg-blue-500"
-          />
-        );
-      },
-      width: '16%',
+      accessor: (row: Pod) => (row.cpu != null && row.cpu !== '' && row.cpu !== '-' ? formatCpuCores(parseCpuToCores(String(row.cpu))) : '-'),
+      width: '11%',
       sortable: true,
       sortKey: 'cpu',
     },
     {
       header: 'MEMORY(GB)',
-      accessor: (row: Pod) => {
-        const gb = memoryGbOf(row);
-        const relative = resourcePeaks.maxMemory > 0 ? (gb / resourcePeaks.maxMemory) * 100 : 0;
-        return (
-          <PodResourceCell
-            label={formatPodMemoryGb(row.memory)}
-            percent={row.memory_usage_percent}
-            relative={relative}
-            barClass="bg-purple-500"
-          />
-        );
-      },
-      width: '16%',
+      accessor: (row: Pod) => formatPodMemoryGb(row.memory),
+      width: '11%',
       sortable: true,
       sortKey: 'memory',
     },

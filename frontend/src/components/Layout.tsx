@@ -38,6 +38,7 @@ import {
   Layers,
   LayoutGrid,
   Share2,
+  Waypoints,
   FolderTree,
   Package,
   Rocket,
@@ -114,6 +115,7 @@ const NAV_ITEMS: NavItem[] = [
 
 const BOTTOM_NAV_ITEMS: NavItem[] = [
   { label: 'Cluster', path: '/cluster', icon: Server },
+  { label: 'Topology', path: '/topology', icon: Waypoints },
   { label: 'Resource Map', path: '/resource-map', icon: Share2 },
 ];
 

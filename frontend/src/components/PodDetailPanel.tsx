@@ -8,7 +8,6 @@ import { AddressList, collectAddresses } from './AddressList';
 import { ResizablePanel } from './ResizablePanel';
 import { PanelActionButton, PanelCloseButton } from './ResourceDetailPanelLayout';
 import { DrawerItem, DrawerTitle, DrawerLabelsAnnotations, DrawerParamToggler } from './drawer';
-import { PodMetricGraphs } from './PodMetricGraphs';
 import { createPortForward, usePortForwards } from '../hooks/useKubernetes';
 
 interface PodDetailPanelProps {
@@ -146,11 +145,6 @@ export const PodDetailPanel = ({ pod, onClose, onOpenYamlEditor, onOpenShell, on
         </div>
 
         <div className="flex-1 min-h-0 overflow-auto overflow-x-hidden px-5 py-5 text-xs drawer-content PodDetails" style={{ padding: 'var(--drawer-content-spacing, 1.5rem)' }}>
-          <DrawerTitle>Metrics</DrawerTitle>
-          <div className="mb-4">
-            <PodMetricGraphs pod={pod} />
-          </div>
-
           <DrawerTitle>Property</DrawerTitle>
           <DrawerItem name="Status">{status}</DrawerItem>
           {pod.node && <DrawerItem name="Node">{pod.node}</DrawerItem>}
