@@ -395,6 +395,7 @@ pub async fn try_build_h3_client(cfg: &Config) -> Result<Client> {
     // Probe HTTP/3 handshake; if strict CA fails (e.g. missing AKI on custom CA), retry with insecure verifier
     match inner.get_sender().await {
         Ok(_) => {
+            crate::utils::set_kube_api_protocol("h3");
             info!(server = %cfg.cluster_url, protocol = "h3", "kubernetes api client");
             let service = H3TowerService { inner };
             Ok(Client::new(service, cfg.default_namespace.clone()))
@@ -424,6 +425,7 @@ pub async fn try_build_h3_client(cfg: &Config) -> Result<Client> {
                 send_request: Mutex::new(None),
             });
             fallback_inner.get_sender().await?;
+            crate::utils::set_kube_api_protocol("h3");
             info!(server = %cfg.cluster_url, protocol = "h3", "kubernetes api client");
             let service = H3TowerService { inner: fallback_inner };
             Ok(Client::new(service, cfg.default_namespace.clone()))

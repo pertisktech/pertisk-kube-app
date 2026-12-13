@@ -525,6 +525,7 @@ async fn log_slow_requests(
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let protocol = http_protocol(req.version());
+    let kube_protocol = utils::kube_api_protocol();
     let started = Instant::now();
     let response = next.run(req).await;
     let elapsed_ms = started.elapsed().as_millis();
@@ -532,6 +533,7 @@ async fn log_slow_requests(
     if elapsed_ms >= threshold_ms as u128 {
         warn!(
             protocol,
+            kube_protocol,
             method = %method,
             path = %path,
             status = response.status().as_u16(),

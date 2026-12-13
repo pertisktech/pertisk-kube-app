@@ -15,7 +15,7 @@ use std::fs;
 use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::time::{timeout, Duration};
@@ -29,6 +29,8 @@ static NODE_DISK_METRICS_RETRY_AFTER: AtomicU64 = AtomicU64::new(0);
 static METRICS_API_RETRY_AFTER: AtomicU64 = AtomicU64::new(0);
 static NODE_DISK_FAIL_UNTIL: LazyLock<Mutex<HashMap<String, u64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+/// 0 = unknown, 1 = h2, 2 = h3
+static KUBE_API_PROTOCOL: AtomicU8 = AtomicU8::new(0);
 const METRICS_RETRY_COOLDOWN_SECS: u64 = 30;
 /// RBAC denials rarely change without a context/credential switch — avoid log spam.
 const METRICS_FORBIDDEN_COOLDOWN_SECS: u64 = 600;
@@ -470,9 +472,25 @@ fn placeholder_status_for_context(_context_name: Option<&str>) -> KubeClientStat
     }
 }
 
+pub fn set_kube_api_protocol(protocol: &str) {
+    let code = match protocol {
+        "h3" => 2,
+        "h2" => 1,
+        _ => 0,
+    };
+    KUBE_API_PROTOCOL.store(code, Ordering::Relaxed);
+}
+
+pub fn kube_api_protocol() -> &'static str {
+    match KUBE_API_PROTOCOL.load(Ordering::Relaxed) {
+        2 => "h3",
+        1 => "h2",
+        _ => "unknown",
+    }
+}
+
 fn log_kube_api_protocol(cfg: &Config) {
-    // kube-rs speaks HTTP/2. Keep `protocol` so a later HTTP/3 client
-    // (k5s `--http3-api`) can log `h3` on the same line.
+    set_kube_api_protocol("h2");
     info!(
         server = %cfg.cluster_url,
         protocol = "h2",
@@ -481,10 +499,19 @@ fn log_kube_api_protocol(cfg: &Config) {
 }
 
 async fn try_build_client_from_config(cfg: Config) -> Result<Client, String> {
-    if let Ok(h3_client) = crate::http3_client::try_build_h3_client(&cfg).await {
-        return Ok(h3_client);
+    match crate::http3_client::try_build_h3_client(&cfg).await {
+        Ok(h3_client) => return Ok(h3_client),
+        Err(err) => {
+            info!(
+                server = %cfg.cluster_url,
+                protocol = "h2",
+                fallback_from = "h3",
+                error = %err,
+                "kubernetes api client"
+            );
+            set_kube_api_protocol("h2");
+        }
     }
-    log_kube_api_protocol(&cfg);
     tokio::task::spawn_blocking(move || Client::try_from(cfg).map_err(|e| e.to_string()))
         .await
         .map_err(|e| format!("client build task failed: {e}"))?
