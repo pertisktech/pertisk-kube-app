@@ -67,6 +67,11 @@ export const openPanelTab = (opts: OpenPanelTabOptions) => {
   window.dispatchEvent(new CustomEvent('panel:open', { detail: opts }));
 };
 
+/** Close every bottom-panel tab (editors, terminals, logs, etc.) and release sessions */
+export const closeAllPanelTabs = () => {
+  window.dispatchEvent(new CustomEvent('panel:close-all'));
+};
+
 const dispatchResourcesRefresh = () => {
   window.dispatchEvent(new CustomEvent('resources:refresh'));
 };
@@ -1619,6 +1624,24 @@ export const BottomPanel = () => {
     window.addEventListener('panel:open', handler);
     return () => window.removeEventListener('panel:open', handler);
   }, [doAddTab]);
+
+  // Close all tabs when cluster connect switches (or on explicit panel:close-all)
+  useEffect(() => {
+    const closeAll = () => {
+      setTabs([]);
+      setActiveTabId(null);
+      setFullScreen(false);
+      setShowAddMenu(false);
+      setYamlActionLoading(false);
+      setYamlActionResult(null);
+    };
+    window.addEventListener('panel:close-all', closeAll);
+    window.addEventListener('cluster:switched', closeAll);
+    return () => {
+      window.removeEventListener('panel:close-all', closeAll);
+      window.removeEventListener('cluster:switched', closeAll);
+    };
+  }, []);
 
   useEffect(() => {
     if (collapsed || !activeTabId) return;
