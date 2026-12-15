@@ -14,7 +14,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Link, useNavigate } from 'react-router-dom';
-import { Database, Globe, HardDrive, Network, Server, Waypoints, type IconComponent } from '../components/Icons';
+import { Cpu, Database, Globe, HardDrive, Network, Server, Waypoints, type IconComponent } from '../components/Icons';
 import { LoadingState } from '../components/LoadingState';
 import { useRealtimePods } from '../hooks/useRealtimePods';
 import {
@@ -30,7 +30,7 @@ import {
 } from '../hooks/useRealtimeResources';
 import type { K8sNode, Pod } from '../types';
 
-type LayerId = 'ingress' | 'network' | 'cni' | 'node' | 'storage';
+type LayerId = 'ingress' | 'network' | 'cni' | 'control' | 'node' | 'storage';
 
 interface TopologyNodeData extends Record<string, unknown> {
   layer: LayerId;
@@ -86,6 +86,16 @@ const LAYER_META: Record<
     minimap: '#22d3ee',
     href: '/daemonsets',
   },
+  control: {
+    label: 'Control',
+    icon: Cpu,
+    color: 'text-rose-400',
+    border: 'border-rose-500/40',
+    bg: 'bg-rose-500/10',
+    edge: '#fb7185',
+    minimap: '#fb7185',
+    href: '/pods',
+  },
   node: {
     label: 'Nodes',
     icon: Server,
@@ -113,6 +123,31 @@ const CNI_NAME =
 
 const isCniName = (name: string) => CNI_NAME.test(name) && !/operator|envoy/i.test(name);
 const isNodeReady = (node: K8sNode) => node.ready === true || String(node.ready).toLowerCase() === 'true';
+
+const isPodReady = (pod: Pod) => {
+  const ready = String(pod.ready || '');
+  const [readyCount, totalCount] = ready.split('/').map((part) => Number(part));
+  if (Number.isFinite(readyCount) && Number.isFinite(totalCount) && totalCount > 0) {
+    return readyCount >= totalCount;
+  }
+  const status = (pod.display_status || pod.status || pod.phase || '').toLowerCase();
+  return status === 'running';
+};
+
+/** Detect control-plane etcd pods (static pods, labels, OpenShift/RKE2 namespaces). */
+const isEtcdPod = (pod: Pod) => {
+  const name = (pod.name || '').toLowerCase();
+  const ns = (pod.namespace || '').toLowerCase();
+  const labels = pod.labels || {};
+  const component = String(labels.component || '').toLowerCase();
+  const k8sApp = String(labels['k8s-app'] || labels.app || '').toLowerCase();
+
+  if (/operator|backup|defrag|exporter|client|ctl/.test(name)) return false;
+  if (component === 'etcd' || k8sApp === 'etcd') return true;
+  if (/^etcd(-|$)/.test(name)) return true;
+  if ((ns === 'kube-system' || ns.includes('etcd')) && /(^|-)etcd(-|$)/.test(name)) return true;
+  return false;
+};
 
 const ownerName = (controlledBy?: string) => {
   const parts = (controlledBy || '').split('/');
@@ -160,7 +195,7 @@ TopologyCardNode.displayName = 'TopologyCardNode';
 
 const nodeTypes = { topologyNode: TopologyCardNode };
 
-const LAYER_ORDER: LayerId[] = ['ingress', 'network', 'cni', 'node', 'storage'];
+const LAYER_ORDER: LayerId[] = ['ingress', 'network', 'cni', 'control', 'node', 'storage'];
 const NODE_WIDTH = 220;
 const NODE_GAP_X = 36;
 const ROW_GAP_Y = 148;
@@ -183,6 +218,7 @@ export const TopologyPage = () => {
     ingress: true,
     network: true,
     cni: true,
+    control: true,
     node: true,
     storage: true,
   });
@@ -362,7 +398,66 @@ export const TopologyPage = () => {
             },
           ];
 
-    // 4. Nodes layer
+    // 4. Control plane layer (etcd)
+    const etcdPods = pods.filter(isEtcdPod);
+    const etcdReadyCount = etcdPods.filter(isPodReady).length;
+    const controlRow: Array<{ id: string; data: TopologyNodeData }> = [];
+    if (etcdPods.length > 0) {
+      controlRow.push({
+        id: 'control:etcd',
+        data: {
+          layer: 'control',
+          title: 'etcd',
+          subtitle: etcdPods.length === 1 ? etcdPods[0].namespace : `${etcdPods.length} members`,
+          meta:
+            etcdPods.length === 1
+              ? `${etcdPods[0].ready || '-'} · ${etcdPods[0].node || etcdPods[0].name}`
+              : `${etcdReadyCount}/${etcdPods.length} ready`,
+          healthy: etcdReadyCount === etcdPods.length,
+          href: '/pods',
+        },
+      });
+      for (const pod of etcdPods.slice(0, 4)) {
+        if (etcdPods.length === 1) break;
+        controlRow.push({
+          id: `control:etcd:${pod.namespace}/${pod.name}`,
+          data: {
+            layer: 'control',
+            title: pod.name,
+            subtitle: pod.namespace,
+            meta: `${pod.ready || '-'} · ${pod.node || '-'}`,
+            healthy: isPodReady(pod),
+            href: '/pods',
+          },
+        });
+      }
+      if (etcdPods.length > 5) {
+        controlRow.push({
+          id: 'control:etcd:more',
+          data: {
+            layer: 'control',
+            title: `+${etcdPods.length - 4} more etcd`,
+            subtitle: 'Additional members',
+            badge: 'etcd',
+            href: '/pods',
+          },
+        });
+      }
+    } else {
+      controlRow.push({
+        id: 'control:etcd:empty',
+        data: {
+          layer: 'control',
+          title: 'etcd',
+          subtitle: 'No etcd pods visible',
+          meta: 'Managed control plane or restricted access',
+          muted: true,
+          href: '/pods',
+        },
+      });
+    }
+
+    // 5. Nodes layer
     const nodeRow: Array<{ id: string; data: TopologyNodeData }> =
       orderedNodes.length > 0
         ? orderedNodes.slice(0, 8).map((node) => ({
@@ -389,7 +484,7 @@ export const TopologyPage = () => {
             },
           ];
 
-    // 5. Storage layer
+    // 6. Storage layer
     const storageRow: Array<{ id: string; data: TopologyNodeData }> = [];
     for (const sc of storageClasses.slice(0, 4)) {
       storageRow.push({
@@ -421,6 +516,7 @@ export const TopologyPage = () => {
       ingress: ingressRow,
       network: networkRow,
       cni: cniRow,
+      control: controlRow,
       node: nodeRow,
       storage: storageRow,
     };
@@ -481,6 +577,7 @@ export const TopologyPage = () => {
         ingress: ingresses.length,
         network: services.length,
         cni: cniDaemonSets.length,
+        control: etcdPods.length,
         node: k8sNodes.length,
         storage: storageClasses.length,
       },
@@ -518,7 +615,7 @@ export const TopologyPage = () => {
           <h1 className="flex items-center gap-2 text-xl font-semibold text-text">
             <Waypoints size={20} />
             Topology
-            <span className="text-base font-normal text-text-secondary">(Nodes, network, storage, CNI, and ingress)</span>
+            <span className="text-base font-normal text-text-secondary">(Nodes, network, storage, CNI, etcd, and ingress)</span>
           </h1>
         </div>
 
