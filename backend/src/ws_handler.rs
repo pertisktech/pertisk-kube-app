@@ -481,6 +481,8 @@ enum ShellSession {
     },
     KubeExec {
         attached: AttachedProcess,
+        /// When set, delete this namespaced pod after the exec session ends (node debug).
+        cleanup_pod: Option<(String, String)>,
     },
 }
 
@@ -632,7 +634,10 @@ async fn spawn_kube_exec_shell(
     match api.exec(&query.pod, command, &attach_params).await {
         Ok(attached) => {
             info!("kube exec session opened successfully");
-            Some(ShellSession::KubeExec { attached })
+            Some(ShellSession::KubeExec {
+                attached,
+                cleanup_pod: None,
+            })
         }
         Err(err) => {
             warn!(
@@ -640,6 +645,61 @@ async fn spawn_kube_exec_shell(
                 kube_context = ?active_kube_context(),
                 error = %err,
                 "kube exec failed; falling back to kubectl subprocess"
+            );
+            None
+        }
+    }
+}
+
+async fn spawn_kube_exec_node_shell(
+    query: &ExecQuery,
+    state: &AppState,
+    tx: &tokio::sync::mpsc::Sender<String>,
+) -> Option<ShellSession> {
+    use k8s_openapi::api::core::v1::Pod;
+
+    if let Some(message) = placeholder_error_message(state).await {
+        let _ = tx
+            .send(format!("\r\n\u{1b}[1;31m{message}\u{1b}[0m\r\n"))
+            .await;
+        return None;
+    }
+
+    let api: Api<Pod> = Api::namespaced(state.kube_client().await, &query.namespace);
+    let mut attach_params = AttachParams {
+        stdin: true,
+        stdout: true,
+        stderr: true,
+        tty: true,
+        ..Default::default()
+    };
+    if let Some(container) = &query.container {
+        attach_params.container = Some(container.clone());
+    }
+
+    let command = [
+        "chroot".to_string(),
+        "/host".to_string(),
+        "/bin/sh".to_string(),
+        "-lc".to_string(),
+        PREFERRED_SHELL_SCRIPT.to_string(),
+    ];
+    match api.exec(&query.pod, command, &attach_params).await {
+        Ok(attached) => {
+            info!(
+                pod = %query.pod,
+                "kube exec into node debug pod opened successfully"
+            );
+            Some(ShellSession::KubeExec {
+                attached,
+                cleanup_pod: Some((query.namespace.clone(), query.pod.clone())),
+            })
+        }
+        Err(err) => {
+            warn!(
+                target = %exec_target_label(query),
+                error = %err,
+                "kube exec into node debug pod failed"
             );
             None
         }
@@ -762,34 +822,32 @@ async fn spawn_exec_shell(
     if query.namespace == "host" && query.pod == "host" {
         return spawn_host_shell(tx).await;
     } else if query.namespace == "node" {
-        // Node shell: kubectl debug node/<nodename> with a privileged alpine pod
+        // Create a privileged debug pod, then attach via kube exec (lasting TTY shell).
         info!("Connecting to node shell for node: {}", query.pod);
         let debug_namespace = node_debug_namespace();
         let mut cmd = Command::new("kubectl");
         if let Some(ctx) = active_kube_context() {
             cmd.arg("--context").arg(ctx);
         }
+        if let Some(kubeconfig) = kubeconfig_with_context_override() {
+            cmd.env("KUBECONFIG", kubeconfig);
+        } else if let Ok(kubeconfig) = env::var("KUBECONFIG") {
+            if !kubeconfig.trim().is_empty() {
+                cmd.env("KUBECONFIG", kubeconfig);
+            }
+        }
         cmd.arg("debug")
             .arg("-n")
             .arg(&debug_namespace)
             .arg(format!("node/{}", query.pod))
-            .arg("-i")
             .arg("-q")
             .arg("--profile=sysadmin")
             .arg("--image=alpine")
-            .arg("--")
-            .arg("chroot")
-            .arg("/host")
-            .arg("/bin/sh")
-            .arg("-lc")
-            .arg(PREFERRED_SHELL_SCRIPT);
+            .arg("--attach=false")
+            .arg("--rm=false");
 
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let mut child = match cmd.spawn() {
-            Ok(child) => child,
+        let output = match cmd.output().await {
+            Ok(output) => output,
             Err(err) => {
                 error!("Failed to spawn kubectl debug node: {}", err);
                 let _ = tx
@@ -801,17 +859,56 @@ async fn spawn_exec_shell(
                 return None;
             }
         };
-
-        let stdin = child.stdin.take()?;
-        let stdout = child.stdout.take()?;
-        let stderr = child.stderr.take()?;
-
-        Some(ShellSession::Piped {
-            child,
-            stdin,
-            stdout,
-            stderr,
-        })
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            error!(
+                "kubectl debug node failed: status={:?} stderr={} stdout={}",
+                output.status.code(),
+                stderr,
+                stdout
+            );
+            let _ = tx
+                .send(format!(
+                    "\r\n\u{1b}[1;31mFailed to create node debug pod:\u{1b}[0m\r\n{stderr}{stdout}\r\n"
+                ))
+                .await;
+            return None;
+        }
+        let pod_name = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                extract_debug_pod_name(&String::from_utf8_lossy(&output.stderr))
+            });
+        let Some(pod_name) = pod_name else {
+            let _ = tx
+                .send(
+                    "\r\n\u{1b}[1;31mkubectl debug did not report a pod name\u{1b}[0m\r\n"
+                        .to_string(),
+                )
+                .await;
+            return None;
+        };
+        info!(pod = %pod_name, "Node debug pod created; opening kube exec shell");
+        let exec_query = ExecQuery {
+            namespace: debug_namespace,
+            pod: pod_name.clone(),
+            container: Some("debugger".into()),
+        };
+        if let Some(session) = spawn_kube_exec_node_shell(&exec_query, state, tx).await {
+            return Some(session);
+        }
+        let _ = tx
+            .send(
+                "\r\n\u{1b}[1;31mFailed to exec into node debug pod\u{1b}[0m\r\n"
+                    .to_string(),
+            )
+            .await;
+        cleanup_node_debug_pod(Some(pod_name)).await;
+        None
     } else {
         if let Some(session) = spawn_kube_exec_shell(query, state, tx).await {
             return Some(session);
@@ -1091,8 +1188,14 @@ async fn handle_exec_socket(socket: WebSocket, query: ExecQuery, state: AppState
         ShellSession::Pty { master, reader, writer } => {
             handle_pty_session(ws_receiver, master, reader, writer, tx.clone(), &query).await;
         }
-        ShellSession::KubeExec { attached } => {
+        ShellSession::KubeExec {
+            attached,
+            cleanup_pod,
+        } => {
             handle_kube_exec_session(ws_receiver, attached, tx.clone(), &query).await;
+            if let Some((_ns, pod_name)) = cleanup_pod {
+                cleanup_node_debug_pod(Some(pod_name)).await;
+            }
         }
         ShellSession::Piped { mut child, mut stdin, stdout, stderr } => {
             // Keep live shell output byte-faithful to avoid line-break corruption in chunked streams.
