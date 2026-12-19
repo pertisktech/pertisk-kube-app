@@ -119,7 +119,7 @@ const LAYER_META: Record<
 };
 
 const CNI_NAME =
-  /(^|\/)(cilium|calico-node|calico|kube-flannel-ds|kube-flannel|flannel|weave-net|antrea-agent|aws-node|kindnet|azure-cni|azure-npm|kube-ovn|multus|canal|kube-router)(-|$)/i;
+  /(^|\/)(pertisk-kcni|kcni|cilium|calico-node|calico|kube-flannel-ds|kube-flannel|flannel|weave-net|antrea-agent|aws-node|kindnet|azure-cni|azure-npm|kube-ovn|multus|canal|kube-router)(-|:|@|$)/i;
 
 const isCniName = (name: string) => CNI_NAME.test(name) && !/operator|envoy/i.test(name);
 const isNodeReady = (node: K8sNode) => node.ready === true || String(node.ready).toLowerCase() === 'true';
