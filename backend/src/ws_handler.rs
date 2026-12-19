@@ -100,7 +100,41 @@ async fn placeholder_error_message(state: &AppState) -> Option<String> {
     }
 }
 
-const PREFERRED_SHELL_SCRIPT: &str = "if [ -x /bin/zsh ]; then exec /bin/zsh -il; elif command -v zsh >/dev/null 2>&1; then exec zsh -il; elif [ -x /bin/bash ]; then exec /bin/bash -il; elif command -v bash >/dev/null 2>&1; then exec bash -il; else exec /bin/sh -i; fi";
+/// Pick an interactive login shell. Prefer `script` so the shell gets a real PTY
+/// even when the runtime exec path did not pass `-t` (avoids bash ioctl / no
+/// job-control warnings on HTTP/3 kubectl and non-TTY kube-rs sessions).
+const PREFERRED_SHELL_SCRIPT: &str = r#"
+pick_shell() {
+  if [ -x /bin/zsh ] || command -v zsh >/dev/null 2>&1; then echo zsh -il
+  elif [ -x /bin/bash ] || command -v bash >/dev/null 2>&1; then echo bash -il
+  else echo sh -i
+  fi
+}
+cmd=$(pick_shell)
+if command -v script >/dev/null 2>&1; then
+  exec script -q -c "$cmd" /dev/null
+fi
+exec $cmd
+"#;
+
+/// Run a login shell inside the node root mounted at `/host`.
+/// `script` allocates a PTY in the alpine debug container before chroot.
+const NODE_HOST_SHELL_SCRIPT: &str = r#"
+if [ ! -d /host ]; then
+  echo "node debug pod is missing /host mount" >&2
+  exit 1
+fi
+host_shell='
+if [ -x /bin/bash ] || command -v bash >/dev/null 2>&1; then exec bash -il
+elif [ -x /bin/zsh ] || command -v zsh >/dev/null 2>&1; then exec zsh -il
+else exec /bin/sh -i
+fi
+'
+if command -v script >/dev/null 2>&1; then
+  exec script -q -c "chroot /host /bin/sh -lc \"$host_shell\"" /dev/null
+fi
+exec chroot /host /bin/sh -lc "$host_shell"
+"#;
 
 fn append_unique_path(paths: &mut Vec<String>, value: String) {
     if value.trim().is_empty() {
@@ -472,6 +506,8 @@ enum ShellSession {
         master: Box<dyn MasterPty + Send>,
         reader: Box<dyn std::io::Read + Send>,
         writer: Box<dyn std::io::Write + Send>,
+        /// When set, delete this namespaced pod after the session ends (node debug).
+        cleanup_pod: Option<(String, String)>,
     },
     Piped {
         child: Child,
@@ -615,13 +651,8 @@ async fn spawn_kube_exec_shell(
     );
 
     let api: Api<Pod> = Api::namespaced(state.kube_client().await, &query.namespace);
-    let mut attach_params = AttachParams {
-        stdin: true,
-        stdout: true,
-        stderr: true,
-        tty: true,
-        ..Default::default()
-    };
+    // tty + stderr is rejected by kube-rs (and the Kubernetes API).
+    let mut attach_params = AttachParams::interactive_tty();
     if let Some(container) = &query.container {
         attach_params.container = Some(container.clone());
     }
@@ -666,23 +697,17 @@ async fn spawn_kube_exec_node_shell(
     }
 
     let api: Api<Pod> = Api::namespaced(state.kube_client().await, &query.namespace);
-    let mut attach_params = AttachParams {
-        stdin: true,
-        stdout: true,
-        stderr: true,
-        tty: true,
-        ..Default::default()
-    };
+    let mut attach_params = AttachParams::interactive_tty();
     if let Some(container) = &query.container {
         attach_params.container = Some(container.clone());
     }
 
+    // Same argv shape as a normal pod shell (`sh -lc …`) so kube-rs WebSocket
+    // exec matches the path that already works for cilium pods.
     let command = [
-        "chroot".to_string(),
-        "/host".to_string(),
         "/bin/sh".to_string(),
         "-lc".to_string(),
-        PREFERRED_SHELL_SCRIPT.to_string(),
+        NODE_HOST_SHELL_SCRIPT.to_string(),
     ];
     match api.exec(&query.pod, command, &attach_params).await {
         Ok(attached) => {
@@ -701,9 +726,102 @@ async fn spawn_kube_exec_node_shell(
                 error = %err,
                 "kube exec into node debug pod failed"
             );
+            let _ = tx
+                .send(format!(
+                    "\r\n\u{1b}[1;31mkube exec failed: {err}\u{1b}[0m\r\n"
+                ))
+                .await;
             None
         }
     }
+}
+
+async fn spawn_kubectl_node_debug_pty(
+    query: &ExecQuery,
+    pod_name: &str,
+    tx: &tokio::sync::mpsc::Sender<String>,
+) -> Option<ShellSession> {
+    let pty_system = NativePtySystem::default();
+    let pair = match pty_system.openpty(PtySize {
+        rows: 30,
+        cols: 120,
+        pixel_width: 0,
+        pixel_height: 0,
+    }) {
+        Ok(pair) => pair,
+        Err(err) => {
+            error!("Failed to create PTY for node debug exec: {}", err);
+            let _ = tx
+                .send(format!(
+                    "\r\n\u{1b}[1;31mFailed to create PTY: {}\u{1b}[0m\r\n",
+                    err
+                ))
+                .await;
+            return None;
+        }
+    };
+
+    let mut cmd = CommandBuilder::new("kubectl");
+    if let Some(ctx) = active_kube_context() {
+        cmd.arg("--context");
+        cmd.arg(ctx);
+    }
+    if let Some(kubeconfig) = kubeconfig_with_context_override() {
+        cmd.env("KUBECONFIG", kubeconfig);
+    } else if let Ok(kubeconfig) = env::var("KUBECONFIG") {
+        if !kubeconfig.trim().is_empty() {
+            cmd.env("KUBECONFIG", kubeconfig);
+        }
+    }
+    cmd.arg("exec");
+    cmd.arg("-i");
+    cmd.arg("-t");
+    cmd.arg("-n");
+    cmd.arg(&query.namespace);
+    cmd.arg(pod_name);
+    if let Some(container) = &query.container {
+        cmd.arg("-c");
+        cmd.arg(container);
+    }
+    cmd.arg("--");
+    cmd.arg("/bin/sh");
+    cmd.arg("-lc");
+    cmd.arg(NODE_HOST_SHELL_SCRIPT);
+    cmd.env("TERM", "xterm-256color");
+
+    if let Err(err) = pair.slave.spawn_command(cmd) {
+        error!("Failed to spawn kubectl exec for node debug: {}", err);
+        let _ = tx
+            .send(format!(
+                "\r\n\u{1b}[1;31mFailed to start kubectl exec: {}\u{1b}[0m\r\n",
+                err
+            ))
+            .await;
+        return None;
+    }
+
+    let reader = match pair.master.try_clone_reader() {
+        Ok(r) => r,
+        Err(err) => {
+            error!("Failed to clone PTY reader: {}", err);
+            return None;
+        }
+    };
+    let writer = match pair.master.take_writer() {
+        Ok(w) => w,
+        Err(err) => {
+            error!("Failed to take PTY writer: {}", err);
+            return None;
+        }
+    };
+
+    info!(pod = %pod_name, "kubectl node debug PTY spawned");
+    Some(ShellSession::Pty {
+        master: pair.master,
+        reader,
+        writer,
+        cleanup_pod: Some((query.namespace.clone(), pod_name.to_string())),
+    })
 }
 
 async fn spawn_host_shell(tx: &tokio::sync::mpsc::Sender<String>) -> Option<ShellSession> {
@@ -772,6 +890,7 @@ fn spawn_host_pty_shell(spec: &HostShellSpec) -> Option<ShellSession> {
         master: pair.master,
         reader,
         writer,
+        cleanup_pod: None,
     })
 }
 
@@ -894,11 +1013,22 @@ async fn spawn_exec_shell(
         };
         info!(pod = %pod_name, "Node debug pod created; opening kube exec shell");
         let exec_query = ExecQuery {
-            namespace: debug_namespace,
+            namespace: debug_namespace.clone(),
             pod: pod_name.clone(),
             container: Some("debugger".into()),
         };
         if let Some(session) = spawn_kube_exec_node_shell(&exec_query, state, tx).await {
+            return Some(session);
+        }
+        // kube-rs WebSocket exec often fails against HTTP/3-only clusters; fall back
+        // to kubectl exec on a local PTY (same path as regular pod shells).
+        warn!(
+            pod = %pod_name,
+            "kube exec into node debug pod failed; falling back to kubectl PTY"
+        );
+        if let Some(session) =
+            spawn_kubectl_node_debug_pty(&exec_query, &pod_name, tx).await
+        {
             return Some(session);
         }
         let _ = tx
@@ -999,6 +1129,7 @@ async fn spawn_exec_shell(
             master: pair.master,
             reader,
             writer,
+            cleanup_pod: None,
         })
     }
 }
@@ -1017,26 +1148,40 @@ async fn cleanup_node_debug_pod(pod_name: Option<String>) {
     };
     let debug_namespace = node_debug_namespace();
 
-    let result = Command::new("kubectl")
-        .args(active_kube_context().map(|ctx| vec!["--context".to_string(), ctx]).unwrap_or_default())
+    let mut cmd = Command::new("kubectl");
+    if let Some(ctx) = active_kube_context() {
+        cmd.arg("--context").arg(ctx);
+    }
+    if let Some(kubeconfig) = kubeconfig_with_context_override() {
+        cmd.env("KUBECONFIG", kubeconfig);
+    }
+    // pertisk kubectl only supports: delete pod NAME -n NS (no --ignore-not-found / --wait).
+    let result = cmd
         .arg("delete")
         .arg("pod")
         .arg(&pod_name)
         .arg("-n")
         .arg(&debug_namespace)
-        .arg("--ignore-not-found=true")
-        .arg("--wait=false")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
+        .output()
         .await;
 
     match result {
-        Ok(status) if status.success() => {
+        Ok(output) if output.status.success() => {
             info!("Deleted node debug pod: {}", pod_name);
         }
-        Ok(status) => {
-            warn!("Failed deleting node debug pod {}: exit status {}", pod_name, status);
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            // Already gone is fine.
+            if stderr.contains("not found") || stderr.contains("NotFound") {
+                info!("Node debug pod {} already gone", pod_name);
+            } else {
+                warn!(
+                    "Failed deleting node debug pod {}: exit {:?} stderr={}",
+                    pod_name,
+                    output.status.code(),
+                    stderr.trim()
+                );
+            }
         }
         Err(err) => {
             warn!("Failed deleting node debug pod {}: {}", pod_name, err);
@@ -1185,8 +1330,16 @@ async fn handle_exec_socket(socket: WebSocket, query: ExecQuery, state: AppState
     };
 
     match session {
-        ShellSession::Pty { master, reader, writer } => {
+        ShellSession::Pty {
+            master,
+            reader,
+            writer,
+            cleanup_pod,
+        } => {
             handle_pty_session(ws_receiver, master, reader, writer, tx.clone(), &query).await;
+            if let Some((_ns, pod_name)) = cleanup_pod {
+                cleanup_node_debug_pod(Some(pod_name)).await;
+            }
         }
         ShellSession::KubeExec {
             attached,
