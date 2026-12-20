@@ -19,7 +19,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
-use tracing::error;
+use tracing::{error, warn};
 
 use crate::AppState;
 
@@ -1646,66 +1646,39 @@ pub async fn upgrade_helm_release(
 
     let chart_ref = chart_selection.chart_ref.clone();
 
-    let mut cmd = Command::new("helm");
-    cmd.arg("upgrade")
-        .arg(&name)
-        .arg(&chart_selection.chart_ref)
-        .arg("--namespace")
-        .arg(&namespace)
-        .arg("--install")
-        .arg("--create-namespace")
-        .arg("--values")
-        .arg("-")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut args: Vec<String> = vec![
+        "upgrade".into(),
+        name.clone(),
+        chart_selection.chart_ref.clone(),
+        "--namespace".into(),
+        namespace.clone(),
+        "--install".into(),
+        "--create-namespace".into(),
+        "--values".into(),
+        "-".into(),
+    ];
 
     if let Some(repo_url) = &chart_selection.repo_url {
-        cmd.arg("--repo").arg(repo_url);
+        args.push("--repo".into());
+        args.push(repo_url.clone());
     }
 
     if chart_selection.apply_chart_version
         && !chart_version.is_empty()
         && chart_version != "-"
     {
-        cmd.arg("--version").arg(&chart_version);
+        args.push("--version".into());
+        args.push(chart_version.clone());
     }
 
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(err) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({
-                    "success": false,
-                    "message": format!("Failed to run helm command: {}", err)
-                })),
-            )
-                .into_response();
-        }
-    };
-
-    if let Some(mut stdin) = child.stdin.take() {
-        if let Err(err) = stdin.write_all(values_yaml.as_bytes()).await {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({
-                    "success": false,
-                    "message": format!("Failed sending values to helm: {}", err)
-                })),
-            )
-                .into_response();
-        }
-    }
-
-    let output = match child.wait_with_output().await {
+    let output = match run_helm_upgrade(&args, &values_yaml).await {
         Ok(out) => out,
-        Err(err) => {
+        Err(message) => {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({
                     "success": false,
-                    "message": format!("Failed waiting for helm command: {}", err)
+                    "message": message
                 })),
             )
                 .into_response();
@@ -1752,6 +1725,50 @@ pub async fn upgrade_helm_release(
         )
             .into_response()
     }
+}
+
+async fn spawn_helm_with_values(
+    args: &[String],
+    values_yaml: &str,
+) -> Result<std::process::Output, String> {
+    let mut child = Command::new("helm")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| format!("Failed to run helm command: {}", err))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        if let Err(err) = stdin.write_all(values_yaml.as_bytes()).await {
+            let _ = child.wait().await;
+            return Err(format!("Failed sending values to helm: {}", err));
+        }
+    }
+
+    child
+        .wait_with_output()
+        .await
+        .map_err(|err| format!("Failed waiting for helm command: {}", err))
+}
+
+/// Runs `helm upgrade` and retries once without client-side OpenAPI validation
+/// when the API server cannot serve a schema Helm can decode.
+async fn run_helm_upgrade(
+    args: &[String],
+    values_yaml: &str,
+) -> Result<std::process::Output, String> {
+    let output = spawn_helm_with_values(args, values_yaml).await?;
+    if output.status.success()
+        || !String::from_utf8_lossy(&output.stderr).contains("failed to download openapi")
+    {
+        return Ok(output);
+    }
+
+    warn!("helm could not download the cluster OpenAPI schema; retrying with --disable-openapi-validation");
+    let mut retry_args = args.to_vec();
+    retry_args.push("--disable-openapi-validation".into());
+    spawn_helm_with_values(&retry_args, values_yaml).await
 }
 
 /// Decodes and returns the full Helm release JSON (for YAML view).
@@ -2264,62 +2281,30 @@ pub async fn install_helm_chart(
     }
 
     let chart_ref = format!("{}/{}", repo_name, chart);
-    let mut cmd = Command::new("helm");
-    cmd.arg("upgrade")
-        .arg("--install")
-        .arg(release_name)
-        .arg(&chart_ref)
-        .arg("--version")
-        .arg(version)
-        .arg("--namespace")
-        .arg(ns)
-        .arg("--create-namespace")
-        .arg("--values")
-        .arg("-")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let args: Vec<String> = vec![
+        "upgrade".into(),
+        "--install".into(),
+        release_name.to_string(),
+        chart_ref.clone(),
+        "--version".into(),
+        version.to_string(),
+        "--namespace".into(),
+        ns.to_string(),
+        "--create-namespace".into(),
+        "--values".into(),
+        "-".into(),
+    ];
+    let body = if values_yaml.is_empty() { "{}" } else { values_yaml };
 
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            let _ = Command::new("helm").args(["repo", "remove", &repo_name]).output().await;
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(serde_json::json!({
-                    "success": false,
-                    "message": format!("Failed to run helm upgrade --install: {}", e)
-                })),
-            )
-                .into_response();
-        }
-    };
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let body = if values_yaml.is_empty() { "{}" } else { values_yaml };
-        if let Err(e) = stdin.write_all(body.as_bytes()).await {
-            let _ = child.wait().await;
-            let _ = Command::new("helm").args(["repo", "remove", &repo_name]).output().await;
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({
-                    "success": false,
-                    "message": format!("Failed to send values to helm: {}", e)
-                })),
-            )
-                .into_response();
-        }
-    }
-
-    let output = match child.wait_with_output().await {
+    let output = match run_helm_upgrade(&args, body).await {
         Ok(o) => o,
-        Err(e) => {
+        Err(message) => {
             let _ = Command::new("helm").args(["repo", "remove", &repo_name]).output().await;
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({
                     "success": false,
-                    "message": format!("Helm upgrade --install failed: {}", e)
+                    "message": message
                 })),
             )
                 .into_response();
