@@ -191,11 +191,20 @@ struct H3Inner {
     base_scheme: String,
     base_authority: String,
     auth_header: Option<HeaderValue>,
-    send_request: Mutex<Option<h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>>>,
+    send_request: Mutex<Option<CachedSender>>,
 }
 
+struct CachedSender {
+    sender: h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>,
+    connection: quinn::Connection,
+    connected_at: std::time::Instant,
+}
+
+/// Minimum spacing between QUIC reconnects so a failing server is not hammered.
+const H3_RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
+
 impl H3Inner {
-    async fn connect(&self) -> Result<h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>> {
+    async fn connect(&self) -> Result<(h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>, quinn::Connection)> {
         let conn = timeout(
             H3_PROBE_TIMEOUT,
             self.endpoint.connect(self.addr, &self.server_name)?,
@@ -203,7 +212,7 @@ impl H3Inner {
         .await
         .map_err(|_| anyhow!("HTTP/3 QUIC connect timed out"))??;
 
-        let quinn_conn = h3_quinn::Connection::new(conn);
+        let quinn_conn = h3_quinn::Connection::new(conn.clone());
         let (mut driver, send_request) = h3::client::new(quinn_conn)
             .await
             .map_err(|e| anyhow!("HTTP/3 handshake failed: {e}"))?;
@@ -212,22 +221,35 @@ impl H3Inner {
             let _ = futures_util::future::poll_fn(|cx| driver.poll_close(cx)).await;
         });
 
-        Ok(send_request)
+        Ok((send_request, conn))
     }
 
     async fn get_sender(&self) -> Result<h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>> {
         let mut guard = self.send_request.lock().await;
-        if let Some(sender) = guard.as_ref() {
-            return Ok(sender.clone());
+        if let Some(cached) = guard.as_ref() {
+            if cached.connection.close_reason().is_none() {
+                return Ok(cached.sender.clone());
+            }
+            let since = cached.connected_at.elapsed();
+            if since < H3_RECONNECT_INTERVAL {
+                tokio::time::sleep(H3_RECONNECT_INTERVAL - since).await;
+            }
+            warn!("HTTP/3 connection closed; reconnecting");
         }
-        let sender = self.connect().await?;
-        *guard = Some(sender.clone());
+        let (sender, connection) = self.connect().await?;
+        *guard = Some(CachedSender {
+            sender: sender.clone(),
+            connection,
+            connected_at: std::time::Instant::now(),
+        });
         Ok(sender)
     }
 
     async fn reset_sender(&self) {
         let mut guard = self.send_request.lock().await;
-        *guard = None;
+        if let Some(cached) = guard.take() {
+            cached.connection.close(0u32.into(), b"reset");
+        }
     }
 }
 
@@ -315,7 +337,16 @@ impl Service<Request<KubeBody>> for H3TowerService {
             let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(32);
             tokio::spawn(async move {
                 loop {
-                    match stream.recv_data().await {
+                    // A dropped body (e.g. a cancelled watch) must cancel the stream
+                    // right away, or idle watches stay open on the apiserver.
+                    let next = tokio::select! {
+                        _ = tx.closed() => {
+                            stream.stop_sending(h3::error::Code::H3_REQUEST_CANCELLED);
+                            break;
+                        }
+                        next = stream.recv_data() => next,
+                    };
+                    match next {
                         Ok(Some(mut chunk)) => {
                             let bytes = chunk.copy_to_bytes(chunk.remaining());
                             if tx.send(Ok(bytes)).await.is_err() {
@@ -343,6 +374,17 @@ impl Service<Request<KubeBody>> for H3TowerService {
             Ok(Response::from_parts(resp_parts, boxed_body))
         })
     }
+}
+
+/// Keep-alives hold idle watches open; the idle timeout drops a dead
+/// connection instead of letting requests pile onto it.
+fn transport_config() -> Arc<quinn::TransportConfig> {
+    let mut transport = quinn::TransportConfig::default();
+    transport.keep_alive_interval(Some(Duration::from_secs(15)));
+    transport.max_idle_timeout(Some(
+        quinn::IdleTimeout::try_from(Duration::from_secs(45)).expect("45s idle timeout"),
+    ));
+    Arc::new(transport)
 }
 
 /// Probe the Kubernetes API server for HTTP/3 (QUIC) support and return a `kube::Client`
@@ -375,9 +417,7 @@ pub async fn try_build_h3_client(cfg: &Config) -> Result<Client> {
     let quic_client_config = QuicClientConfig::try_from(tls_config.clone())
         .map_err(|e| anyhow!("invalid QUIC TLS config: {e}"))?;
     let mut client_config = quinn::ClientConfig::new(Arc::new(quic_client_config));
-    let mut transport = quinn::TransportConfig::default();
-    transport.keep_alive_interval(Some(Duration::from_secs(15)));
-    client_config.transport_config(Arc::new(transport));
+    client_config.transport_config(transport_config());
 
     let mut endpoint = quinn::Endpoint::client(bind_addr)?;
     endpoint.set_default_client_config(client_config);
@@ -408,9 +448,7 @@ pub async fn try_build_h3_client(cfg: &Config) -> Result<Client> {
             let quic_client_config = QuicClientConfig::try_from(tls_config)
                 .map_err(|e| anyhow!("invalid fallback QUIC TLS config: {e}"))?;
             let mut client_config = quinn::ClientConfig::new(Arc::new(quic_client_config));
-            let mut transport = quinn::TransportConfig::default();
-            transport.keep_alive_interval(Some(Duration::from_secs(15)));
-            client_config.transport_config(Arc::new(transport));
+            client_config.transport_config(transport_config());
 
             let mut endpoint = quinn::Endpoint::client(bind_addr)?;
             endpoint.set_default_client_config(client_config);
