@@ -11,6 +11,8 @@ import { getAuthToken } from '../utils/auth';
 import { timeAgo, matchesResourceNameFilter } from '../utils';
 import { deleteStatefulSet, restartStatefulSet, useStatefulSets } from '../hooks/useKubernetes';
 import { openPanelTab } from '../components/BottomPanel';
+import { ktailLogsColumn } from '../components/KtailLogsColumn';
+import { openWorkloadKtail } from '../utils/ktail';
 
 type StatefulSetSortKey = 'name' | 'namespace' | 'status' | 'ready' | 'current' | 'updated' | 'age';
 
@@ -233,6 +235,7 @@ export const StatefulSetsPage = () => {
       sortable: true,
       sortKey: 'age',
     },
+    ktailLogsColumn<StatefulSet>(),
   ];
 
   const sortedStatefulSets = useMemo((): (StatefulSet & { id: string })[] => {
@@ -307,6 +310,7 @@ export const StatefulSetsPage = () => {
         <>
           <div className="fixed inset-0 z-[95] bg-black/20" onClick={() => setPanelOpen(false)} />
           <StatefulSetDetailPanel
+            onTailLogs={openWorkloadKtail}
             statefulSet={selectedStatefulSet}
             onClose={() => setPanelOpen(false)}
             onOpenYamlEditor={handleOpenYamlEditorFromPanel}

@@ -514,6 +514,7 @@ function transformStatefulSet(raw: any): StatefulSet {
     age: metadata.creationTimestamp || '',
     update_strategy: spec.updateStrategy?.type || 'RollingUpdate',
     max_unavailable: quantityText(spec.updateStrategy?.rollingUpdate?.maxUnavailable),
+    selector_labels: (spec.selector?.matchLabels) as Record<string, string> | undefined,
     labels: (metadata.labels as Record<string, string> | undefined) ?? undefined,
     annotations: (metadata.annotations as Record<string, string> | undefined) ?? undefined,
   };
@@ -567,6 +568,7 @@ function transformDaemonSet(raw: any): DaemonSet {
     node_selector: spec.template?.spec?.nodeSelector || {},
     images,
     age: metadata.creationTimestamp || '',
+    selector_labels: (spec.selector?.matchLabels) as Record<string, string> | undefined,
     labels: (metadata.labels as Record<string, string> | undefined) ?? undefined,
     annotations: (metadata.annotations as Record<string, string> | undefined) ?? undefined,
   };
@@ -604,6 +606,7 @@ function transformReplicaSet(raw: any): ReplicaSet {
     available,
     images,
     age: metadata.creationTimestamp || '',
+    selector_labels: (spec.selector?.matchLabels) as Record<string, string> | undefined,
     labels: (metadata.labels as Record<string, string> | undefined) ?? undefined,
     annotations: (metadata.annotations as Record<string, string> | undefined) ?? undefined,
   };
@@ -651,6 +654,7 @@ function transformJob(raw: any): Job {
     duration,
     scheduling: summarizeJobScheduling(spec.scheduling),
     age: metadata.creationTimestamp || '',
+    selector_labels: (spec.selector?.matchLabels ?? spec.template?.metadata?.labels) as Record<string, string> | undefined,
     labels: (metadata.labels as Record<string, string> | undefined) ?? undefined,
     annotations: (metadata.annotations as Record<string, string> | undefined) ?? undefined,
   };
@@ -704,6 +708,7 @@ function transformCronJob(raw: any): CronJob {
     next_execution: nextExecution,
     time_zone: timeZone,
     age: metadata.creationTimestamp || '',
+    selector_labels: (spec.jobTemplate?.spec?.template?.metadata?.labels) as Record<string, string> | undefined,
     labels: (metadata.labels as Record<string, string> | undefined) ?? undefined,
     annotations: (metadata.annotations as Record<string, string> | undefined) ?? undefined,
   };

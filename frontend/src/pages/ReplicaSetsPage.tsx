@@ -10,6 +10,8 @@ import { getAuthToken } from '../utils/auth';
 import { timeAgo, matchesResourceNameFilter } from '../utils';
 import { deleteReplicaSet, useReplicaSets } from '../hooks/useKubernetes';
 import { openPanelTab } from '../components/BottomPanel';
+import { ktailLogsColumn } from '../components/KtailLogsColumn';
+import { openWorkloadKtail } from '../utils/ktail';
 
 type ReplicaSetSortKey =
   | 'name'
@@ -228,6 +230,7 @@ export const ReplicaSetsPage = () => {
       sortable: true,
       sortKey: 'age',
     },
+    ktailLogsColumn<ReplicaSet>(),
   ];
 
   const sortedReplicaSets = useMemo((): (ReplicaSet & { id: string })[] => {
@@ -300,6 +303,7 @@ if (selectedNamespaces.length > 0) {
             onClick={() => setPanelOpen(false)}
           />
           <ReplicaSetDetailPanel
+            onTailLogs={openWorkloadKtail}
             replicaSet={selectedReplicaSet}
             onClose={() => setPanelOpen(false)}
             onOpenYamlEditor={handleOpenYamlEditorFromPanel}

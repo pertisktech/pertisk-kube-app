@@ -1120,6 +1120,15 @@ pub async fn list_deployments(State(state): State<AppState>) -> impl IntoRespons
     (StatusCode::OK, Json(ApiResponse { data: items, total })).into_response()
 }
 
+fn label_map(
+    labels: Option<&std::collections::BTreeMap<String, String>>,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    labels
+        .filter(|labels| !labels.is_empty())
+        .and_then(|labels| serde_json::to_value(labels).ok())
+        .and_then(|value| value.as_object().cloned())
+}
+
 pub async fn scale_deployment(
     Path((namespace, name)): Path<(String, String)>,
     State(state): State<AppState>,
@@ -3177,6 +3186,9 @@ pub async fn list_statefulsets(State(state): State<AppState>) -> impl IntoRespon
                         updated,
                         age,
                         images,
+                        selector_labels: label_map(
+                            item.spec.as_ref().and_then(|spec| spec.selector.match_labels.as_ref()),
+                        ),
                         labels,
                         annotations,
                     }
@@ -3287,6 +3299,9 @@ pub async fn list_daemonsets(State(state): State<AppState>) -> impl IntoResponse
                         node_selector,
                         age,
                         images,
+                        selector_labels: label_map(
+                            item.spec.as_ref().and_then(|spec| spec.selector.match_labels.as_ref()),
+                        ),
                         labels,
                         annotations,
                     }
@@ -3381,6 +3396,9 @@ pub async fn list_replicasets(State(state): State<AppState>) -> impl IntoRespons
                         available,
                         age,
                         images,
+                        selector_labels: label_map(
+                            item.spec.as_ref().and_then(|spec| spec.selector.match_labels.as_ref()),
+                        ),
                         labels,
                         annotations,
                     }
@@ -3564,6 +3582,18 @@ pub async fn list_jobs(State(state): State<AppState>) -> impl IntoResponse {
                         completions,
                         duration,
                         age,
+                        selector_labels: label_map(
+                            item.spec
+                                .as_ref()
+                                .and_then(|spec| spec.selector.as_ref())
+                                .and_then(|selector| selector.match_labels.as_ref())
+                                .or_else(|| {
+                                    item.spec
+                                        .as_ref()
+                                        .and_then(|spec| spec.template.metadata.as_ref())
+                                        .and_then(|meta| meta.labels.as_ref())
+                                }),
+                        ),
                         labels,
                         annotations,
                     }
@@ -3655,6 +3685,13 @@ pub async fn list_cronjobs(State(state): State<AppState>) -> impl IntoResponse {
                         next_execution,
                         time_zone,
                         age,
+                        selector_labels: label_map(
+                            item.spec
+                                .as_ref()
+                                .and_then(|spec| spec.job_template.spec.as_ref())
+                                .and_then(|spec| spec.template.metadata.as_ref())
+                                .and_then(|meta| meta.labels.as_ref()),
+                        ),
                         labels,
                         annotations,
                     }

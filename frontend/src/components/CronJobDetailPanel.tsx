@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { toast } from 'react-toastify';
-import { Loader, Pencil, Play, Trash2 } from './Icons';
+import { Loader, Pencil, Play, ScrollText, Trash2 } from './Icons';
 import type { CronJob } from '../types';
 import { timeAgo, timeFromNow } from '../utils';
 import { ResourceDetailPanelLayout, PanelActionButton } from './ResourceDetailPanelLayout';
@@ -10,6 +10,7 @@ interface CronJobDetailPanelProps {
   cronJob: CronJob;
   onClose: () => void;
   onOpenYamlEditor?: (cronJob: CronJob) => void;
+  onTailLogs?: (cronJob: CronJob) => void;
   onRun?: (namespace: string, name: string) => Promise<string>;
   onDelete?: (namespace: string, name: string) => Promise<void>;
 }
@@ -18,6 +19,7 @@ export const CronJobDetailPanel = ({
   cronJob,
   onClose,
   onOpenYamlEditor,
+  onTailLogs,
   onRun,
   onDelete,
 }: CronJobDetailPanelProps) => {
@@ -55,6 +57,7 @@ export const CronJobDetailPanel = ({
             disabled={!onRun || isRunning}
             colorClass="text-green-400 hover:bg-green-500/20 hover:text-green-300"
           />
+          {onTailLogs && <PanelActionButton icon={ScrollText} label="Tail Logs" onClick={() => onTailLogs(cronJob)} />}
           <PanelActionButton icon={Pencil} label="Edit YAML" onClick={() => onOpenYamlEditor?.(cronJob)} />
           <PanelActionButton icon={Trash2} label="Delete" danger onClick={() => onDelete?.(cronJob.namespace, cronJob.name)} />
         </>

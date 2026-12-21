@@ -11,6 +11,8 @@ import { getAuthToken } from '../utils/auth';
 import { timeAgo, matchesResourceNameFilter } from '../utils';
 import { deleteDaemonSet, restartDaemonSet, useDaemonSets } from '../hooks/useKubernetes';
 import { openPanelTab } from '../components/BottomPanel';
+import { ktailLogsColumn } from '../components/KtailLogsColumn';
+import { openWorkloadKtail } from '../utils/ktail';
 
 type DaemonSetSortKey =
   | 'name'
@@ -261,6 +263,7 @@ export const DaemonSetsPage = () => {
       sortable: true,
       sortKey: 'age',
     },
+    ktailLogsColumn<DaemonSet>(),
   ];
 
   const sortedDaemonSets = useMemo((): (DaemonSet & { id: string })[] => {
@@ -342,6 +345,7 @@ if (selectedNamespaces.length > 0) {
             onClick={() => setPanelOpen(false)}
           />
           <DaemonSetDetailPanel
+            onTailLogs={openWorkloadKtail}
             daemonSet={selectedDaemonSet}
             onClose={() => setPanelOpen(false)}
             onOpenYamlEditor={handleOpenYamlEditorFromPanel}

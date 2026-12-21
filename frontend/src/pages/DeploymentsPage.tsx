@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import YAML from 'yaml';
 import { toast } from 'react-toastify';
-import { Loader, RefreshCw, ScrollText, Trash2 } from '../components/Icons';
+import { Loader, RefreshCw, Trash2 } from '../components/Icons';
 import { useRealtimeDeployments } from '../hooks/useRealtimeResources';
 import { useNamespace } from '../context/NamespaceContext';
 import { DataTable } from '../components/DataTable';
@@ -19,6 +19,8 @@ import {
 } from '../hooks/useKubernetes';
 import { timeAgo, matchesResourceNameFilter } from '../utils';
 import { openPanelTab } from '../components/BottomPanel';
+import { ktailLogsColumn } from '../components/KtailLogsColumn';
+import { openWorkloadKtail } from '../utils/ktail';
 
 type DeploymentSortKey = 'name' | 'namespace' | 'status' | 'ready' | 'updated' | 'available' | 'images' | 'age';
 
@@ -92,33 +94,6 @@ const sanitizeDeploymentYamlForEdit = (yamlText: string) => {
   } catch {
     return yamlText;
   }
-};
-
-const buildDeploymentKtailCommand = (deployment: Deployment): string => {
-  const selectorEntries = Object.entries(deployment.selector_labels ?? {}).filter(
-    ([key, value]) => key.trim().length > 0 && String(value).trim().length > 0
-  );
-
-  if (selectorEntries.length > 0) {
-    const preferredSelector = selectorEntries
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, value]) => `${key}=${String(value)}`)
-      .join(',');
-    return `ktail --color always --color-scheme modern -n ${deployment.namespace} -l ${preferredSelector}`;
-  }
-
-  const labels = deployment.labels ?? {};
-  const preferredKeys = ['app.kubernetes.io/instance', 'app.kubernetes.io/name', 'app', 'k8s-app'];
-  const fallbackSelector = preferredKeys
-    .map((key) => [key, labels[key]] as const)
-    .filter(([, value]) => typeof value === 'string' && value.trim().length > 0)
-    .map(([key, value]) => `${key}=${String(value)}`)
-    .join(',');
-  if (fallbackSelector) {
-    return `ktail --color always --color-scheme modern -n ${deployment.namespace} -l ${fallbackSelector}`;
-  }
-
-  return `ktail --color always --color-scheme modern -n ${deployment.namespace}`;
 };
 
 export const DeploymentsPage = () => {
@@ -216,15 +191,6 @@ export const DeploymentsPage = () => {
   const handleDeleteSingle = async (namespace: string, name: string) => {
     setConfirmDelete({ keys: [`${namespace}/${name}`], label: name });
     setPanelOpen(false);
-  };
-
-  const handleTailLogs = (deployment: Deployment) => {
-    const command = buildDeploymentKtailCommand(deployment);
-    openPanelTab({
-      type: 'host-shell',
-      title: `ktail ${deployment.name}`,
-      initialCommand: command,
-    });
   };
 
   const handleDeleteSelected = () => {
@@ -346,31 +312,7 @@ export const DeploymentsPage = () => {
       sortable: true,
       sortKey: 'age',
     },
-    {
-      header: 'Logs',
-      accessor: (row: Deployment) => {
-        return (
-          <div className="inline-flex items-center justify-center">
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                handleTailLogs(row);
-              }}
-              title="Tail Logs"
-              aria-label="Tail logs"
-              className="inline-flex items-center justify-center h-6 w-6 rounded-md border transition-colors hover:opacity-90"
-              style={{ borderColor: 'var(--color-border)', color: 'var(--color-primary)', backgroundColor: 'var(--color-surface-elevated)' }}
-            >
-              <ScrollText size={13} />
-            </button>
-          </div>
-        );
-      },
-      width: '42px',
-      headerClassName: 'px-0.5 py-2 text-center',
-      cellClassName: 'px-0.5 py-1.5 text-center',
-    },
+    ktailLogsColumn<Deployment>(),
   ];
 
   const sortedDeployments = useMemo((): (Deployment & { id: string })[] => {
@@ -451,7 +393,7 @@ export const DeploymentsPage = () => {
             onOpenYamlEditor={handleOpenYamlEditorFromPanel}
             onScale={scaleDeployment}
             onRestart={restartDeployment}
-            onTailLogs={handleTailLogs}
+            onTailLogs={openWorkloadKtail}
             onQuickUpdateTag={quickUpdateDeploymentImageTag}
             onDelete={handleDeleteSingle}
           />

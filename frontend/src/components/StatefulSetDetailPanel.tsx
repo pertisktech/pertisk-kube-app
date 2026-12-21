@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { toast } from 'react-toastify';
-import { Loader, Pencil, RefreshCw, Trash2 } from './Icons';
+import { Loader, Pencil, RefreshCw, ScrollText, Trash2 } from './Icons';
 import type { StatefulSet } from '../types';
 import { getStatusColor, timeAgo } from '../utils';
 import { ResourceDetailPanelLayout, PanelActionButton } from './ResourceDetailPanelLayout';
@@ -11,6 +11,7 @@ interface StatefulSetDetailPanelProps {
   statefulSet: StatefulSet;
   onClose: () => void;
   onOpenYamlEditor?: (statefulSet: StatefulSet) => void;
+  onTailLogs?: (statefulSet: StatefulSet) => void;
   onRestart?: (namespace: string, name: string) => Promise<void>;
   onDelete?: (namespace: string, name: string) => Promise<void>;
 }
@@ -23,7 +24,7 @@ const getStatusTextClass = (status: string) => {
   return 'text-text-secondary';
 };
 
-export const StatefulSetDetailPanel = ({ statefulSet, onClose, onOpenYamlEditor, onRestart, onDelete }: StatefulSetDetailPanelProps) => {
+export const StatefulSetDetailPanel = ({ statefulSet, onClose, onOpenYamlEditor, onTailLogs, onRestart, onDelete }: StatefulSetDetailPanelProps) => {
   const [isRestarting, setIsRestarting] = useState(false);
 
   const handleRestart = async () => {
@@ -57,6 +58,7 @@ export const StatefulSetDetailPanel = ({ statefulSet, onClose, onOpenYamlEditor,
           onClick={handleRestart}
           disabled={isRestarting || !onRestart}
         />
+        {onTailLogs && <PanelActionButton icon={ScrollText} label="Tail Logs" onClick={() => onTailLogs(statefulSet)} />}
         <PanelActionButton icon={Pencil} label="Edit YAML" onClick={() => onOpenYamlEditor?.(statefulSet)} />
         <PanelActionButton icon={Trash2} label="Delete" danger onClick={() => onDelete?.(statefulSet.namespace, statefulSet.name)} />
       </>

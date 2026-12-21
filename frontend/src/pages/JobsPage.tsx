@@ -11,6 +11,8 @@ import { getAuthToken } from '../utils/auth';
 import { timeAgo, matchesResourceNameFilter } from '../utils';
 import { deleteJob, useJobs } from '../hooks/useKubernetes';
 import { openPanelTab } from '../components/BottomPanel';
+import { ktailLogsColumn } from '../components/KtailLogsColumn';
+import { openWorkloadKtail } from '../utils/ktail';
 
 type JobSortKey = 'name' | 'namespace' | 'status' | 'completions' | 'duration' | 'age';
 
@@ -234,6 +236,7 @@ export const JobsPage = () => {
       sortable: true,
       sortKey: 'age',
     },
+    ktailLogsColumn<Job>(),
   ];
 
   const sortedJobs = useMemo((): (Job & { id: string })[] => {
@@ -334,6 +337,7 @@ export const JobsPage = () => {
             onClick={() => setPanelOpen(false)}
           />
           <JobDetailPanel
+            onTailLogs={openWorkloadKtail}
             job={selectedJob}
             podForMetrics={selectedJobPod}
             onClose={() => setPanelOpen(false)}

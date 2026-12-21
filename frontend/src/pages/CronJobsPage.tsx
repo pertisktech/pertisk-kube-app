@@ -9,6 +9,8 @@ import { getAuthToken } from '../utils/auth';
 import { timeAgo, timeFromNow, matchesResourceNameFilter } from '../utils';
 import { deleteCronJob, runCronJob, useCronJobs } from '../hooks/useKubernetes';
 import { openPanelTab } from '../components/BottomPanel';
+import { ktailLogsColumn } from '../components/KtailLogsColumn';
+import { openWorkloadKtail } from '../utils/ktail';
 
 type CronJobSortKey =
   | 'name'
@@ -291,6 +293,7 @@ export const CronJobsPage = () => {
       sortable: true,
       sortKey: 'age',
     },
+    ktailLogsColumn<CronJob>(),
   ];
 
   return (
@@ -329,6 +332,7 @@ export const CronJobsPage = () => {
             onClick={() => setPanelOpen(false)}
           />
           <CronJobDetailPanel
+            onTailLogs={openWorkloadKtail}
             cronJob={selectedCronJob}
             onClose={() => setPanelOpen(false)}
             onOpenYamlEditor={handleOpenYamlEditorFromPanel}

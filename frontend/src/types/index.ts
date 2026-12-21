@@ -195,6 +195,7 @@ export interface StatefulSet {
   images: string[];
   update_strategy?: string;
   max_unavailable?: string;
+  selector_labels?: Record<string, string>;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
 }
@@ -211,6 +212,7 @@ export interface DaemonSet {
   node_selector: Record<string, string>;
   age: string;
   images: string[];
+  selector_labels?: Record<string, string>;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
 }
@@ -225,6 +227,7 @@ export interface ReplicaSet {
   available: number;
   age: string;
   images: string[];
+  selector_labels?: Record<string, string>;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
 }
@@ -237,6 +240,7 @@ export interface Job {
   duration: string;
   scheduling?: string;
   age: string;
+  selector_labels?: Record<string, string>;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
 }
@@ -251,6 +255,7 @@ export interface CronJob {
   next_execution: string;
   time_zone: string;
   age: string;
+  selector_labels?: Record<string, string>;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
 }

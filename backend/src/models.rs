@@ -163,6 +163,8 @@ pub struct StatefulSetItem {
     pub age: String,
     pub images: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub selector_labels: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annotations: Option<serde_json::Map<String, serde_json::Value>>,
@@ -182,6 +184,8 @@ pub struct DaemonSetItem {
     pub age: String,
     pub images: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub selector_labels: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annotations: Option<serde_json::Map<String, serde_json::Value>>,
@@ -199,6 +203,8 @@ pub struct ReplicaSetItem {
     pub age: String,
     pub images: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub selector_labels: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annotations: Option<serde_json::Map<String, serde_json::Value>>,
@@ -212,6 +218,8 @@ pub struct JobItem {
     pub completions: String,
     pub duration: String,
     pub age: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selector_labels: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -229,6 +237,8 @@ pub struct CronJobItem {
     pub next_execution: String,
     pub time_zone: String,
     pub age: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selector_labels: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]

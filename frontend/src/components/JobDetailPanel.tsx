@@ -1,4 +1,4 @@
-import { Pencil, Trash2 } from './Icons';
+import { Pencil, ScrollText, Trash2 } from './Icons';
 import type { Job, Pod } from '../types';
 import { getStatusColor, timeAgo } from '../utils';
 import { ResourceDetailPanelLayout, PanelActionButton } from './ResourceDetailPanelLayout';
@@ -10,6 +10,7 @@ interface JobDetailPanelProps {
   podForMetrics?: Pod | null;
   onClose: () => void;
   onOpenYamlEditor?: (job: Job) => void;
+  onTailLogs?: (job: Job) => void;
   onDelete?: (namespace: string, name: string) => Promise<void>;
 }
 
@@ -21,7 +22,7 @@ const getStatusTextClass = (status: string) => {
   return 'text-text-secondary';
 };
 
-export const JobDetailPanel = ({ job, podForMetrics, onClose, onOpenYamlEditor, onDelete }: JobDetailPanelProps) => (
+export const JobDetailPanel = ({ job, podForMetrics, onClose, onOpenYamlEditor, onTailLogs, onDelete }: JobDetailPanelProps) => (
   <ResourceDetailPanelLayout
     title={job.name}
     status={job.status ?? undefined}
@@ -32,6 +33,7 @@ export const JobDetailPanel = ({ job, podForMetrics, onClose, onOpenYamlEditor, 
     ]}
     actions={
       <>
+        {onTailLogs && <PanelActionButton icon={ScrollText} label="Tail Logs" onClick={() => onTailLogs(job)} />}
         <PanelActionButton icon={Pencil} label="Edit YAML" onClick={() => onOpenYamlEditor?.(job)} />
         <PanelActionButton icon={Trash2} label="Delete" danger onClick={() => onDelete?.(job.namespace, job.name)} />
       </>

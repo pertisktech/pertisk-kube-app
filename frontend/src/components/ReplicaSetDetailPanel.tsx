@@ -1,4 +1,4 @@
-import { Pencil, Trash2 } from './Icons';
+import { Pencil, ScrollText, Trash2 } from './Icons';
 import type { ReplicaSet } from '../types';
 import { getStatusColor, timeAgo } from '../utils';
 import { ResourceDetailPanelLayout, PanelActionButton } from './ResourceDetailPanelLayout';
@@ -8,6 +8,7 @@ interface ReplicaSetDetailPanelProps {
   replicaSet: ReplicaSet;
   onClose: () => void;
   onOpenYamlEditor?: (replicaSet: ReplicaSet) => void;
+  onTailLogs?: (replicaSet: ReplicaSet) => void;
   onDelete?: (namespace: string, name: string) => Promise<void>;
 }
 
@@ -19,7 +20,7 @@ const getStatusTextClass = (status: string) => {
   return 'text-text-secondary';
 };
 
-export const ReplicaSetDetailPanel = ({ replicaSet, onClose, onOpenYamlEditor, onDelete }: ReplicaSetDetailPanelProps) => (
+export const ReplicaSetDetailPanel = ({ replicaSet, onClose, onOpenYamlEditor, onTailLogs, onDelete }: ReplicaSetDetailPanelProps) => (
   <ResourceDetailPanelLayout
     title={replicaSet.name}
     status={replicaSet.status ?? undefined}
@@ -30,6 +31,7 @@ export const ReplicaSetDetailPanel = ({ replicaSet, onClose, onOpenYamlEditor, o
     ]}
     actions={
       <>
+        {onTailLogs && <PanelActionButton icon={ScrollText} label="Tail Logs" onClick={() => onTailLogs(replicaSet)} />}
         <PanelActionButton icon={Pencil} label="Edit YAML" onClick={() => onOpenYamlEditor?.(replicaSet)} />
         <PanelActionButton icon={Trash2} label="Delete" danger onClick={() => onDelete?.(replicaSet.namespace, replicaSet.name)} />
       </>
