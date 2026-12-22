@@ -372,7 +372,33 @@ export const PodsPage = () => {
     },
     {
       header: 'Restarts',
-      accessor: (row: Pod) => <span className="whitespace-nowrap">{row.restarts ?? 0}</span>,
+      accessor: (row: Pod) => {
+        const restarts = row.restarts ?? 0;
+        const tone = restarts === 0
+          ? null
+          : restarts >= 10
+            ? 'var(--color-dashboard-danger)'
+            : 'var(--color-dashboard-warning)';
+        return (
+          <span
+            title={`${restarts} restart${restarts === 1 ? '' : 's'}`}
+            className="inline-flex items-center justify-center min-w-[24px] h-5 px-1.5 rounded-full text-xs font-semibold border whitespace-nowrap"
+            style={tone
+              ? {
+                  backgroundColor: `color-mix(in srgb, ${tone} 12%, transparent)`,
+                  color: tone,
+                  borderColor: `color-mix(in srgb, ${tone} 40%, transparent)`,
+                }
+              : {
+                  backgroundColor: 'var(--color-hover)',
+                  color: 'var(--color-text-secondary)',
+                  borderColor: 'var(--color-border)',
+                }}
+          >
+            {restarts}
+          </span>
+        );
+      },
       width: '7%',
       sortable: true,
       sortKey: 'restarts',

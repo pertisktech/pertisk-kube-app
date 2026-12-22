@@ -62,9 +62,9 @@ function getRoleBadgeStyle(role: string): { bg: string; color: string; border: s
   }
   if (r === 'worker') {
     return {
-      bg: 'var(--color-dashboard-metric-quaternary-bg)',
-      color: 'var(--color-dashboard-metric-quaternary)',
-      border: 'color-mix(in srgb, var(--color-dashboard-metric-quaternary) 40%, transparent)',
+      bg: 'var(--color-dashboard-info-bg)',
+      color: 'var(--color-dashboard-info)',
+      border: 'color-mix(in srgb, var(--color-dashboard-info) 40%, transparent)',
     };
   }
   return {
