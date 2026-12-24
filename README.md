@@ -237,6 +237,7 @@ make build-macos-dmg
 - `KUBECONFIG` - Path to kubeconfig file (optional, uses in-cluster config if not set)
 - `PORT` or `APP_PORT` - HTTP server port (default: `15222`)
 - `GRPC_PORT` - gRPC server port (default: `50051`)
+- `BIND_ADDR` - listen address for both servers (default: `127.0.0.1`; the container image sets `0.0.0.0`). The WebSocket, exec and port-forward APIs are unauthenticated, so only expose them behind a trusted network or proxy
 - `RUST_LOG` - Log level (default: `info`)
 
 ## 🔐 Security

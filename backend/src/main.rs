@@ -465,7 +465,15 @@ async fn main() -> anyhow::Result<()> {
         .or_else(|| std::env::var("APP_PORT").ok())
         .and_then(|v| v.parse().ok())
         .unwrap_or(15222);
-    let addr: SocketAddr = ([0, 0, 0, 0], http_port).into();
+    // The WebSocket, exec and port-forward APIs have no auth and act with the
+    // local kubeconfig, so only an explicit BIND_ADDR (in-cluster image) exposes them.
+    let bind_ip: std::net::IpAddr = match std::env::var("BIND_ADDR") {
+        Ok(v) => v
+            .parse()
+            .map_err(|e| anyhow::anyhow!("invalid BIND_ADDR {v:?}: {e}"))?,
+        Err(_) => std::net::Ipv4Addr::LOCALHOST.into(),
+    };
+    let addr = SocketAddr::new(bind_ip, http_port);
     info!("Starting HTTP server on {}", addr);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let http_server = axum::serve(listener, app);
@@ -475,7 +483,7 @@ async fn main() -> anyhow::Result<()> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(50051);
-    let grpc_addr: SocketAddr = ([0, 0, 0, 0], grpc_port).into();
+    let grpc_addr = SocketAddr::new(bind_ip, grpc_port);
     info!("Starting gRPC server on {}", grpc_addr);
     
     let grpc_service = grpc_service::KubernetesWatchService::new(grpc_client).into_server();

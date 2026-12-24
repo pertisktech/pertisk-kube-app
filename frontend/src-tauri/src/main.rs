@@ -810,7 +810,7 @@ fn wait_for_cluster_verification(port: u16, timeout: Duration) -> bool {
 }
 
 fn is_port_bindable(port: u16) -> bool {
-    TcpListener::bind(("0.0.0.0", port)).is_ok()
+    TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
 fn wait_for_port_bindable(port: u16, timeout: Duration) -> bool {

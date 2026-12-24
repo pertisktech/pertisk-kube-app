@@ -28,6 +28,7 @@ COPY frontend/dist /app/frontend_dist
  COPY --from=builder /app/pertisk-kube-backend/target/release/pertisk-kube-backend .
 COPY --from=builder /app/frontend_dist ./static
 ENV STATIC_DIR=/app/static
+ENV BIND_ADDR=0.0.0.0
 EXPOSE 8091
  ENTRYPOINT ["./pertisk-kube-backend"]
 
