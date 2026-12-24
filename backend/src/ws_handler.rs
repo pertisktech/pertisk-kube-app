@@ -1775,6 +1775,11 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
         }
     });
 
+    // Watch tasks only notice a closed client when a send fails, which may never
+    // happen on a quiet resource, so they are aborted explicitly.
+    let mut watches: std::collections::HashMap<String, JoinHandle<()>> =
+        std::collections::HashMap::new();
+
     // Handle incoming messages from client
     while let Some(msg) = receiver.next().await {
         match msg {
@@ -1788,12 +1793,16 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                             let response = ServerMessage::Subscribed { resource: resource.clone() };
                             let _ = tx.send(response).await;
 
+                            if let Some(old) = watches.remove(&resource) {
+                                old.abort();
+                            }
+
                             // Start watching resource based on type
                             let state_clone = state.clone();
                             let tx_clone = tx.clone();
                             let resource_clone = resource.clone();
                             
-                            tokio::spawn(async move {
+                            let handle = tokio::spawn(async move {
                                 match resource_clone.as_str() {
                                     "pods" => watch_pods(state_clone, tx_clone).await,
                                     "namespaces" => watch_namespaces(state_clone, tx_clone).await,
@@ -1851,9 +1860,13 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                                     }
                                 }
                             });
+                            watches.insert(resource, handle);
                         }
                         ClientMessage::Unsubscribe { resource } => {
                             info!("Client unsubscribing from {}", resource);
+                            if let Some(handle) = watches.remove(&resource) {
+                                handle.abort();
+                            }
                             let response = ServerMessage::Unsubscribed { resource };
                             let _ = tx.send(response).await;
                         }
@@ -1880,6 +1893,9 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
         }
     }
 
+    for (_, handle) in watches.drain() {
+        handle.abort();
+    }
     send_task.abort();
     info!("WebSocket handler completed: {}", connection_id);
 }
